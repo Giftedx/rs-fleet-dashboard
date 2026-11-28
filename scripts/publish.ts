@@ -13,12 +13,13 @@ export const category = (board: string) => board === 'Overall' ? 0 : SKILLS.inde
 const number = (text: string) => Number(text.replace(/,/g, ''));
 
 export type RankRow = { board: string; rank: number; level: number; time: string };
+const BOARD_PATTERNS: readonly [string, RegExp][] = BOARDS.map(board => [board, new RegExp(`${board} ([0-9,]+) ([0-9,]+) ((?:\\d+h )?(?:\\d+m )?\\d+s)`)]);
 /** The rows of a hiscore player page: "<Board> <rank> <level> <time>" once the tags are gone. */
 export function playerRows(html: string): RankRow[] {
     const text = html.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ');
     const rows: RankRow[] = [];
-    for (const board of BOARDS) {
-        const m = text.match(new RegExp(`${board} ([0-9,]+) ([0-9,]+) ((?:\\d+h )?(?:\\d+m )?\\d+s)`));
+    for (const [board, re] of BOARD_PATTERNS) {
+        const m = text.match(re);
         if (m) rows.push({ board, rank: number(m[1]!), level: number(m[2]!), time: m[3]! });
     }
     return rows;
@@ -142,7 +143,7 @@ if (import.meta.main) {
         }
         if (tops.size && now - topsAt < HISCORE_MS) return;
         for (const board of BOARDS) {
-            try { tops.set(board, boardRows(await page(`/hiscores?category=${category(board)}&profile=main`))); } catch (error) { console.error(`board ${board}: ${(error as Error).message}`); }
+            try { tops.set(board, boardRows(await page(`/hiscores?category=${category(board)}&profile=main`)).slice(0, 10)); } catch (error) { console.error(`board ${board}: ${(error as Error).message}`); }
         }
         topsAt = now;
     }
@@ -166,6 +167,6 @@ if (import.meta.main) {
     setInterval(() => {
         if (cycling) return;
         cycling = true;
-        cycle().catch(error => console.error(error)).finally(() => { cycling = false; });
+        cycle().catch(error => console.error(error)).finally(() => { cycling = false; Bun.gc(true); });
     }, every);
 }
