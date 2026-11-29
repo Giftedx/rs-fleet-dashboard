@@ -9,7 +9,7 @@ const site = join(root, 'site');
 const dataArg = process.argv.indexOf('--data');
 const data = dataArg >= 0 ? resolve(process.argv[dataArg + 1]!) : site;
 const PORT = Number(process.env.PORT ?? 3200);
-const TYPES: Record<string, string> = { '.html': 'text/html;charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.webp': 'image/webp', '.ttf': 'font/ttf', '.bin': 'application/octet-stream', '.txt': 'text/plain' };
+const TYPES: Record<string, string> = { '.html': 'text/html;charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.webp': 'image/webp', '.ico': 'image/x-icon', '.svg': 'image/svg+xml', '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.wasm': 'application/wasm', '.bin': 'application/octet-stream', '.txt': 'text/plain' };
 const DATA_FILES = new Set(['/public.json', '/control.json', '/map.bin']);
 
 Bun.serve({
@@ -21,7 +21,15 @@ Bun.serve({
         const file = DATA_FILES.has(path) ? join(data, path) : join(site, path);
         if (!existsSync(file)) return new Response('not found', { status: 404 });
         const ext = file.slice(file.lastIndexOf('.'));
-        return new Response(Bun.file(file), { headers: { 'content-type': TYPES[ext] ?? 'application/octet-stream', 'cache-control': 'no-store' } });
+        return new Response(Bun.file(file), {
+            headers: {
+                'content-type': TYPES[ext] ?? 'application/octet-stream',
+                'cache-control': 'no-store',
+                'cross-origin-opener-policy': 'same-origin',
+                'cross-origin-embedder-policy': 'credentialless',
+                'cross-origin-resource-policy': 'same-origin',
+            },
+        });
     },
 });
 console.log(`serving ${site} with data from ${data} at http://127.0.0.1:${PORT}`);

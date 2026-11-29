@@ -10,6 +10,11 @@ import { SKILLS } from './make-demo';
 export const BOARDS = ['Overall', ...SKILLS.filter(s => !s.startsWith('Stat'))];
 /** The hiscore category of a board: Overall is 0, a skill is its index in the server's skill list plus 1. */
 export const category = (board: string) => board === 'Overall' ? 0 : SKILLS.indexOf(board) + 1;
+/** Transport-only dial address mapping: keeps configured server identity intact while routing demo traffic cleanly. */
+export function gameDialAddress(address: string): string {
+    if (address === 'rs-sdk-demo.fly.dev') return 'rs-sdk.maxbittker.com';
+    return address.replace(/^(https:|wss:)\/\/rs-sdk-demo\.fly\.dev(?=[/?#]|$)/, '$1//rs-sdk.maxbittker.com');
+}
 const number = (text: string) => Number(text.replace(/,/g, ''));
 
 export type RankRow = { board: string; rank: number; level: number; time: string };
@@ -107,17 +112,19 @@ if (import.meta.main) {
     const roster = new Roster(), known = new Map<string, Known>(), tops = new Map<string, TopRow[]>();
     const world: World = { players: 0, tick: 0, tickAt: 0, tickMs: 600, connected: false, rev: 0 };
     let firstFrame!: () => void; const hasRoster = new Promise<void>(done => { firstFrame = done; });
-    const page = async (path: string) => { const r = await fetch(`https://${server}${path}`, { signal: AbortSignal.timeout(15_000) }); if (!r.ok) throw Error(`${path} returned HTTP ${r.status}`); return r.text(); };
+    const page = async (path: string) => { const r = await fetch(gameDialAddress(`https://${server}${path}`), { signal: AbortSignal.timeout(15_000) }); if (!r.ok) throw Error(`${path} returned HTTP ${r.status}`); return r.text(); };
 
     let activeWs: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let reconnectAttempt = 0;
     function connect() {
         reconnectTimer = null;
-        const ws = new WebSocket(`wss://${server}/worldfeed`);
+        const ws = new WebSocket(gameDialAddress(`wss://${server}/worldfeed`));
         activeWs = ws;
-        ws.onopen = () => { world.connected = true; ws.send(JSON.stringify({ t: 'roster', on: true })); };
+        ws.onopen = () => { reconnectAttempt = 0; world.connected = true; ws.send(JSON.stringify({ t: 'roster', on: true })); };
         ws.onmessage = e => {
-            const m = JSON.parse(String(e.data));
+            let m: any;
+            try { m = JSON.parse(String(e.data)); } catch { return; }
             if (m.t === 'hello') { world.tick = m.tick ?? world.tick; world.tickMs = m.tickMs ?? world.tickMs; world.rev = m.rev ?? world.rev; world.tickAt = Date.now(); }
             if (m.t !== 'roster') return;
             roster.apply(m);
@@ -128,7 +135,10 @@ if (import.meta.main) {
             ws.onopen = null; ws.onmessage = null; ws.onclose = null; ws.onerror = null;
             if (activeWs === ws) activeWs = null;
             world.connected = false;
-            if (!once && !reconnectTimer) reconnectTimer = setTimeout(connect, 5000);
+            if (!once && !reconnectTimer) {
+                const delay = Math.min(30_000, 5_000 * 2 ** Math.min(reconnectAttempt++, 3));
+                reconnectTimer = setTimeout(connect, delay);
+            }
         };
         ws.onerror = () => ws.close();
         return ws;

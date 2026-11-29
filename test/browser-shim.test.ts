@@ -275,22 +275,57 @@ test('installed shim answers /api/gear-catalog and /api/death-recap cleanly with
     expect(networkCalls).toEqual([]);
 });
 
-test('heartbeat skips background JSON serialization when document.hidden is true, and close releases snapshot refs', async () => {
-    const doc = { hidden: false, querySelector: () => null, addEventListener() {} };
+test('a public poll that keeps getting the same file backs off up to the publish period', async () => {
+    let reads = 0;
+    const { clock, api } = browser(async () => { reads++; return Response.json({ now: 1, bots: [], hosted: { at: 1 } }); });
+    const stream = new api.EventSource('/unused');
+    stream.onmessage = () => {};
+    await stream.tick();
+    expect(reads).toBe(1);
+    const times = [clock.now];
+    for (let i = 0; i < 120; i++) {
+        clock.now += 30_000;
+        const before = reads;
+        await stream.tick();
+        if (reads > before) times.push(clock.now);
+    }
+    const gaps = times.slice(1).map((t, i) => t - times[i]!);
+    expect(gaps.slice(0, 8)).toEqual([30_000, 60_000, 120_000, 240_000, 480_000, 600_000, 600_000, 600_000]);
+});
+
+test('heartbeat skips background JSON serialization when document.hidden is true, resumes on visibilitychange, and close removes listeners and snapshot refs', async () => {
+    const listeners = new Map<string, Set<() => void>>();
+    const doc = {
+        hidden: false,
+        querySelector: () => null,
+        addEventListener(type: string, fn: () => void) {
+            if (!listeners.has(type)) listeners.set(type, new Set());
+            listeners.get(type)!.add(fn);
+        },
+        removeEventListener(type: string, fn: () => void) {
+            listeners.get(type)?.delete(fn);
+        },
+    };
     const clock = { now: 100 * minute };
+    let reads = 0;
     const page = {
-        fetch: async () => Response.json({ now: clock.now, hosted: { at: clock.now }, bots: [] }),
+        fetch: async () => {
+            reads++;
+            return Response.json({ now: clock.now, hosted: { at: clock.now }, bots: [] });
+        },
         Response, AbortSignal, URLSearchParams, setInterval, clearInterval,
         Date: class extends Date { static now() { return clock.now; } },
         document: doc,
-        location: { hostname: 'giftedx.github.io', search: '' },
+        location: { hostname: 'example.github.io', search: '' },
     };
     const api = runInNewContext(source + '\n;globalThis', page) as any;
-    const stream = new api.EventSource('/unused');
+    const stream = new api.EventSource('/events');
     let delivered = 0;
     stream.onmessage = () => { delivered++; };
-    await stream.tick();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(reads).toBe(1);
     expect(delivered).toBe(1);
+    expect(listeners.get('visibilitychange')?.size).toBe(1);
 
     doc.hidden = true;
     clock.now += 4_000;
@@ -298,12 +333,63 @@ test('heartbeat skips background JSON serialization when document.hidden is true
     expect(delivered).toBe(1);
 
     doc.hidden = false;
-    clock.now += 4_000;
-    stream.heartbeat();
-    expect(delivered).toBe(2);
+    clock.now += 10 * minute;
+    for (const fn of listeners.get('visibilitychange') ?? []) fn();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(reads).toBe(2);
+    expect(delivered).toBeGreaterThanOrEqual(2);
 
     stream.close();
+    expect(listeners.get('visibilitychange')?.size).toBe(0);
     expect(stream.last).toBeNull();
     expect(stream.onmessage).toBeNull();
     expect(stream.onerror).toBeNull();
+});
+
+test('title bar fleet-bar uses CSS margin-left so desktop docks it to the right edge without fighting inline styles', () => {
+    const styleTags: { id: string; textContent: string }[] = [];
+    const created: Record<string, any> = {};
+    const makeEl = (tag: string) => {
+        const el: any = {
+            tag, id: '', textContent: '', title: '', hidden: false,
+            style: { cssText: '', color: '' },
+            setAttribute() {},
+            remove() {},
+            querySelector(sel: string) {
+                if (sel === 'button') return el._button ??= makeEl('button');
+                if (sel === 'span') return el._span ??= makeEl('span');
+                if (sel === '#fleet-signin') return el._innerHTML?.includes('fleet-signin') ? (el._button ??= makeEl('button')) : null;
+                return null;
+            },
+            get innerHTML() { return el._innerHTML ?? ''; },
+            set innerHTML(v: string) { el._innerHTML = v; },
+        };
+        return el;
+    };
+    const title = {
+        inserted: [] as any[],
+        querySelector: (sel: string) => sel === '#client-sidebar' ? { id: 'client-sidebar' } : null,
+        insertBefore(node: any) { this.inserted.push(node); created[node.id] = node; },
+    };
+    const callbacks: Record<string, (() => void)[]> = {};
+    const page = {
+        fetch: async () => Response.json({ now: 1, bots: [] }),
+        Response, AbortSignal, URLSearchParams, setTimeout, setInterval, clearInterval,
+        location: { hostname: 'example.com', pathname: '/fleet/', search: '' },
+        document: {
+            body: { appendChild() {} },
+            documentElement: { classList: { toggle() {} } },
+            head: { appendChild(el: any) { styleTags.push(el); created[el.id] = el; } },
+            getElementById: (id: string) => created[id] ?? null,
+            querySelector: (sel: string) => sel === '.client-title' ? title : null,
+            querySelectorAll: () => [],
+            createElement: (tag: string) => makeEl(tag),
+            addEventListener: (type: string, fn: () => void) => { (callbacks[type] ??= []).push(fn); },
+        },
+    };
+    runInNewContext(source, page);
+    for (const fn of callbacks.DOMContentLoaded ?? []) fn();
+    expect(created['fleet-bar']).toBeTruthy();
+    expect(created['fleet-bar'].style.cssText).not.toContain('margin-left');
+    expect(created['fleet-style'].textContent).toContain('.client-title .title-diag[hidden]+#fleet-bar{margin-left:auto}');
 });

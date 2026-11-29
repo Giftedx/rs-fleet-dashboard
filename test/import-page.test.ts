@@ -15,6 +15,15 @@ describe('import rewrite', () => {
         expect(out).toContain("fetch('items.png')");
         expect(rewrite('client-shell.css', "url('/client-assets/a.png')")).toBe("url('client-assets/a.png')");
     });
+    test('a comment that names shim.js, config.js or runelite-chrome.css does not stop their tags', () => {
+        const out = rewrite('index.html', '<head></head><script>// A hosted heartbeat (shim.js, every 4 s) reads config.js; runelite-chrome.css styles it.\nlet a=1;</script>');
+        expect(out).toContain('<head><base href="./"><script src="config.js"></script><script src="shim.js"></script>');
+        expect(out).toContain('<link rel="stylesheet" href="runelite-chrome.css"></head>');
+        const again = rewrite('index.html', out);
+        expect(again.match(/<script src="shim\.js/g)).toHaveLength(1);
+        expect(again.match(/<script src="config\.js/g)).toHaveLength(1);
+        expect(again.match(/href="runelite-chrome\.css/g)).toHaveLength(1);
+    });
     test('a sprite sheet stamped with a query also becomes relative', () => {
         const out = rewrite('index.html', "<head></head><style>.ico{background-image:url('/items.png?v=f91ca1')}</style>");
         expect(out).toContain("url('items.webp?v=f91ca1')");
@@ -65,21 +74,25 @@ describe('import rewrite', () => {
         rmSync(from, { recursive: true, force: true });
         rmSync(to, { recursive: true, force: true });
     });
-    test('script and style links carry a content hash that changes with the file', () => {
+    test('script, style, and worldmap links carry a content hash that changes with the file', () => {
         const dir = mkdtempSync(join(tmpdir(), 'stamp-'));
         writeFileSync(join(dir, 'shim.js'), 'a\n');
         writeFileSync(join(dir, 'client-shell.css'), 'b');
-        const html = '<script src="shim.js"></script><link href="client-shell.css"><script src="missing.js"></script>';
+        writeFileSync(join(dir, 'worldmap.webp'), Buffer.from([1, 2, 3, 4]));
+        const html = "<script src=\"shim.js\"></script><link href=\"client-shell.css\"><script src=\"missing.js\"></script><script>art.src='worldmap.webp'</script>";
         const one = stampVersions(html, dir);
         expect(one).toMatch(/src="shim\.js\?v=[0-9a-f]{10}"/);
         expect(one).toMatch(/href="client-shell\.css\?v=[0-9a-f]{10}"/);
+        expect(one).toMatch(/art\.src='worldmap\.webp\?v=[0-9a-f]{10}'/);
         expect(one).toContain('src="missing.js"');
         writeFileSync(join(dir, 'shim.js'), 'a\r\n');
         expect(stampVersions(html, dir)).toBe(one);
         writeFileSync(join(dir, 'shim.js'), 'changed');
+        writeFileSync(join(dir, 'worldmap.webp'), Buffer.from([5, 6, 7, 8]));
         const two = stampVersions(one, dir);
         expect(two).not.toBe(one);
         expect(two.match(/shim\.js\?v=[0-9a-f]{10}/g)).toHaveLength(1);
+        expect(two.match(/worldmap\.webp\?v=[0-9a-f]{10}/g)).toHaveLength(1);
         rmSync(dir, { recursive: true, force: true });
     });
     test('viewer links carry content hashes and the build id in the shim follows the viewer files', () => {

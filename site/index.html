@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><base href="./"><script src="config.js?v=be4219ddf2"></script><script src="shim.js?v=7286391c5d"></script><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<!doctype html><html lang="en"><head><base href="./"><script src="config.js?v=be4219ddf2"></script><script src="shim.js?v=ab6a68ebee"></script><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>RuneLite — Swarm</title>
 <meta name="description" content="Watch a bot team play live on the rs-sdk demo world in 3D, with its hiscores, skills and gear.">
 <meta property="og:title" content="RuneLite — Swarm">
@@ -77,7 +77,7 @@ body{background:radial-gradient(ellipse at top,#343023,#171613 70%)}
 @media(min-width:1000px){.fleet-columns,.fleet-row{grid-template-columns:minmax(0,1.2fr) minmax(0,.8fr) 58px 45px 42px}.work-metric{font-size:12px;color:var(--gold);white-space:nowrap}}
 #latest-gain{color:var(--win);border-color:#68745a;max-width:30%;font-size:11px;padding:2px 6px;flex:none}
 @media(max-width:1199px){#latest-gain{display:none}}
-</style><link rel="stylesheet" href="map-shell.css?v=0b8c0c1697"><link rel="stylesheet" href="client-shell.css?v=07a60a9b6a"><link rel="stylesheet" href="operations.css?v=9739bf5b14"><link rel="stylesheet" href="runelite-chrome.css?v=48a0a9cac9"></head><body><div class="app">
+</style><link rel="stylesheet" href="map-shell.css?v=0b8c0c1697"><link rel="stylesheet" href="client-shell.css?v=f90639c833"><link rel="stylesheet" href="operations.css?v=d86ecc1993"><link rel="stylesheet" href="runelite-chrome.css?v=48a0a9cac9"></head><body><div class="app">
 <header class="mast"><div class="brand">Swarm Atlas<small>OPERATIONS / SIX GOALS / ONE CLOCK</small></div><span id="pause" class="pause">PLAN UNKNOWN</span><div class="live"><span class="wide">Active <b id="k-win">?</b></span><span id="k-diag" class="wide" hidden></span><span id="connection" role="status">Connecting</span><a href="https://rs-sdk-demo.fly.dev/hiscores" target="_blank" rel="noreferrer">Hiscores ↗</a></div></header>
 <nav class="goals" id="goals" aria-label="All six project goals"></nav>
 <main class="bodygrid">
@@ -88,11 +88,11 @@ body{background:radial-gradient(ellipse at top,#343023,#171613 70%)}
 <section class="panel boards"><div class="bar"><h2>24 boards</h2><span id="board-age" class="end"></span><button id="board-mode" title="Switch between recorded specialist ranks and the main route model">Specialists</button></div><div id="board-grid" class="board-grid"></div></section>
 <footer class="foot"><span class="ell" id="notice" role="status">Waiting for observations</span><button id="latest-gain" class="ell" hidden></button><div id="capacity"></div><span id="clock"></span><span class="gold">GE ENABLED · LIMIT ORDERS</span></footer><div id="chain" hidden></div>
 </div><script>
-const $=s=>document.querySelector(s),E=s=>String(s??'').replaceAll('⟦MAIN⟧','Main · reserved').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const $=s=>document.querySelector(s),E_MAP={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'},E=s=>String(s??'').replaceAll('⟦MAIN⟧','Main · reserved').replace(/[&<>"]/g,c=>E_MAP[c]);
 // An age has one unit (40s, 12m, 22h, 3d); a duration (dur) has two.
 const ago=ms=>ms==null||ms<-1e4||!isFinite(ms)?'–':(ms=Math.max(0,ms),0)||ms<60e3?`${Math.floor(ms/1e3)}s`:ms<3600e3?`${Math.floor(ms/6e4)}m`:ms<864e5?`${Math.floor(ms/36e5)}h`:`${Math.floor(ms/864e5)}d`;
 const dur=ms=>ms==null||ms<0?'–':ms<60e3?`${Math.floor(ms/1e3)}s`:ms<3600e3?`${Math.floor(ms/6e4)}m ${String(Math.floor(ms%6e4/1e3)).padStart(2,'0')}s`:`${Math.floor(ms/36e5)}h ${String(Math.floor(ms%36e5/6e4)).padStart(2,'0')}m`;
-const nf=n=>Number(n||0).toLocaleString('en-US'),gp=n=>n==null?'–':n>=1e9?(n/1e9).toFixed(2)+'B':n>=1e7?(n/1e6).toFixed(1)+'M':n>=1e6?(n/1e6).toFixed(2)+'M':n>=1e5?Math.round(n/1e3)+'K':nf(Math.round(n));
+const NF=new Intl.NumberFormat('en-US'),nf=n=>{const v=Number(n||0);return Number.isInteger(v)&&v>-1000&&v<1000?String(v):NF.format(v);},gp=n=>n==null?'–':n>=9.995e8?(n/1e9).toFixed(2)+'B':n>=1e7?(n/1e6).toFixed(1)+'M':n>=999_500?(n/1e6).toFixed(2)+'M':n>=1e5?Math.round(n/1e3)+'K':nf(Math.round(n));
 const sgn=n=>n==null?'–':(n>0?'+':n<0?'−':'')+nf(Math.abs(n));
 // Durations are shown in ticks; the game time (0.4 s a tick) goes in the tooltip.
 const TICK_MS=400,tickTime=t=>t==null?'–':dur(Math.abs(t)*TICK_MS),ticksTxt=t=>t==null?'–':nf(Math.round(t));
@@ -166,9 +166,11 @@ function operationPhase(b){
   if(/(?:^|\s)\w+=\S+/.test(text))return 'Last recorded milestone · open detail for counters';
   return (b.phaseSince&&S.now-b.phaseSince>300000?'Last phase: ':'')+text;
 }
-function offlineGoal(b){return b.reserved?'private main · reserved':String((b.planJob||b.job)?.goal||b.currentGoal||b.goal||'Goal unknown');}
+// `reserved` covers the main account and the accounts whose route owner controls launches (specialists, fresh accounts).
+const mainRow=b=>b?.name===MARK;
+function offlineGoal(b){const goal=String((b.planJob||b.job)?.goal||b.currentGoal||b.goal||'Goal unknown');return b.reserved?(mainRow(b)?'private main · reserved':'reserved · '+goal):goal;}
 function offWhy(b){
-  if(b.reserved)return{html:'<b>reserved</b> <i>· private main account</i>',tip:'private main account'};
+  if(b.reserved)return mainRow(b)?{html:'<b>reserved</b> <i>· private main account</i>',tip:'private main account'}:{html:'<b>reserved</b> <i>· its route owner controls launches</i>',tip:'reserved account: its route owner controls launches'};
   const operation=b.operation||'unknown';
   const parts=[`<b class="${['failed','died','blocked','unobserved','active-stale'].includes(operation)?'i-warn':'dm'}">${E(operation)}</b>`],tips=[];
   const r=b.lastRes,raw=r?.text||b.result||'';
@@ -181,7 +183,7 @@ function offWhy(b){
   const plan=b.planJob||b.job;if(plan?.state)tips.push('Controller: '+plan.state);if(plan?.note)tips.push('Controller note: '+plan.note);
   return{html:parts.join(' <i>·</i> '),tip:tips.join(' | ')};
 }
-function rowOff(b){const role=b.reserved?'main · reserved':b.role||'?',pc=b.reserved?'res':b.roleInferred?'inf':'',w=offWhy(b),plan=b.planJob||b.job;
+function rowOff(b){const role=b.reserved?(mainRow(b)?'main · reserved':'reserved'):b.role||'?',pc=b.reserved?'res':b.roleInferred?'inf':'',w=offWhy(b),plan=b.planJob||b.job;
   const oc=b.operation==='paused'?'<span class="oc dm">Ⅱ</span>':b.reserved?'<span class="oc fa">◇</span>':ocIcon(b.death&&!(b.lastRes&&b.lastRes.at>b.death.at&&!b.lastRes.died)?'died':b.lastRes?(b.lastRes.died?'died':b.lastRes.ok?'ok':'fail'):b.outcome);
   return`<i hidden data-c="off1 ${sel===b.name?'sel':''}"></i>${oc}<span class="nm">${E(b.name)}</span><span class="pill ${pc}">${E(role)}</span><span class="num fa" style="text-align:right" title="last seen">${b.lastSeen?ago(S.now-b.lastSeen):'never'}</span><span class="note" title="${E(w.tip)}">${w.html}</span><div class="plan-line" title="${E((plan?.state||'no controller job')+' · '+(plan?.note||''))}">${E(b.reserved?'reserved':plan?.state||'unmanaged')} · ${E(offlineGoal(b))}</div>`;
 }
@@ -282,12 +284,12 @@ function capacityView(){
 }
 
 function machine(){return S.sys||{}}
-// One row per script: 18 coordinator workers at 200 MB each read as one 3.6 GB line, not 18 rows of 200 MB.
+// One row per script: worker subprocesses sharing the same entry group into one line.
 function procGroups(procs){const g=new Map();for(const p of procs||[]){const k=String(p.script||'?'),v=g.get(k)||{script:k,n:0,mb:0,pids:[]};v.n++;v.mb+=Number(p.mb)||0;v.pids.push(p.pid);g.set(k,v);}return [...g.values()].sort((a,b)=>b.mb-a.mb||a.script.localeCompare(b.script));}
 async function loadMap(){if(MAPI||loadMap.busy||!S.map?.ready)return;loadMap.busy=true;try{const response=await fetch('/api/map');if(!response.ok)return;const buf=new Uint8Array(await response.arrayBuffer()),m=S.map;if(buf.length!==m.w*m.h)return;const c=document.createElement('canvas');c.width=m.w;c.height=m.h;const g=c.getContext('2d'),img=g.createImageData(m.w,m.h);
-  const col=[[6,6,5],[38,40,26],[14,30,44],[60,56,40]];for(let i=0;i<buf.length;i++){const px=i%m.w,pz=Math.floor(i/m.w),o=((m.h-1-pz)*m.w+px)*4,[r,gg,bb]=col[buf[i]]||col[0];img.data[o]=r;img.data[o+1]=gg;img.data[o+2]=bb;img.data[o+3]=255}g.putImageData(img,0,0);MAPI=c;drawMap();const art=new Image();art.onload=()=>{MAPI=art;window.atlasMapPx=art.width/(m.w*m.scale);drawMap()};art.src='worldmap.webp'}catch{}finally{loadMap.busy=false}}
+  const col=[[6,6,5],[38,40,26],[14,30,44],[60,56,40]];for(let i=0;i<buf.length;i++){const px=i%m.w,pz=Math.floor(i/m.w),o=((m.h-1-pz)*m.w+px)*4,[r,gg,bb]=col[buf[i]]||col[0];img.data[o]=r;img.data[o+1]=gg;img.data[o+2]=bb;img.data[o+3]=255}g.putImageData(img,0,0);MAPI=c;drawMap();const art=new Image();art.onload=()=>{MAPI=art;window.atlasMapPx=art.width/(m.w*m.scale);drawMap()};art.src='worldmap.webp?v=f89496fe93'}catch{}finally{loadMap.busy=false}}
 function mapWorld(){const selected=S.bots.find(b=>b.name===sel),practice=!!selected?.practice;return {practice,bots:S.bots.filter(b=>practice?b.practice&&b.server===selected.server:!b.practice),roster:practice?[]:S.roster||[]};}
-function drawMap(){if(mode!=='2d'||!S)return;const c=$('#map'),w=c.clientWidth,h=c.clientHeight;if(!w)return;if(c.width!==w||c.height!==h){c.width=w;c.height=h}const g=c.getContext('2d'),m=S.map||{x0:2368,z0:2880,w:560,h:416,scale:2};
+function drawMap(){if(mode!=='2d'||!S)return;if(!MAPI&&typeof loadMap==='function')loadMap();const c=$('#map'),w=c.clientWidth,h=c.clientHeight;if(!w)return;if(c.width!==w||c.height!==h){c.width=w;c.height=h}const g=c.getContext('2d'),m=S.map||{x0:2368,z0:2880,w:560,h:416,scale:2};
   // The 2D camera (client-shell.js atlasCam: centre tile and pixels a tile) replaces the fit when it is set.
   const fit=Math.min(w/(m.w*m.scale),h/(m.h*m.scale)),cam=window.atlasCam,sc=cam?.ppt||fit,ox=cam?w/2-(cam.cx-m.x0)*sc:(w-m.w*m.scale*sc)/2,oy=cam?h/2-(m.h*m.scale-(cam.cz-m.z0))*sc:(h-m.h*m.scale*sc)/2,X=x=>ox+(x-m.x0)*sc,Z=z=>oy+(m.h*m.scale-(z-m.z0))*sc;window.atlasFitPpt=fit;
   g.fillStyle='#050504';g.fillRect(0,0,w,h);if(MAPI){g.imageSmoothingEnabled=!!window.atlasMapPx;g.drawImage(MAPI,ox,oy,m.w*m.scale*sc,m.h*m.scale*sc)}
@@ -346,9 +348,12 @@ function setMode(m,preserve=false){
   showViewerStatus();if(S){syncWorld();drawMap();}
 }
 // A failed 3D view tries again after each of these waits. Each wait ends only while the page is in view.
-const VIEWER_RETRY_MS=[5000,30000,120000];let VIEWER_RETRIES=0,VIEWER_RETRY_TIMER,VIEWER_RETRY_DUE=false;
+// A view that stays ready for VIEWER_STABLE_MS earns a full set of tries again. One that fails soon after each ready uses
+// them up and stays on the 2D map, so a fault that comes back after every load does not reload the view without end.
+const VIEWER_RETRY_MS=[5000,30000,120000],VIEWER_STABLE_MS=120000;let VIEWER_RETRIES=0,VIEWER_RETRY_TIMER,VIEWER_RETRY_DUE=false,VIEWER_READY_AT=0;
 function retryViewer(){VIEWER_RETRY_DUE=true;if(document.hidden)return;VIEWER_RETRY_DUE=false;if(VIEWER.state==='unavailable'&&mode==='2d')request3D();}
 function viewerUnavailable(reason){
+  if(VIEWER_READY_AT&&Date.now()-VIEWER_READY_AT>=VIEWER_STABLE_MS)VIEWER_RETRIES=0;VIEWER_READY_AT=0;
   const retry=VIEWER_RETRIES<VIEWER_RETRY_MS.length&&!S?.bots?.find(b=>b.name===sel)?.practice;
   clearTimeout(VIEWER_TIMER);clearTimeout(VIEWER_RETRY_TIMER);VIEWER_RETRY_DUE=false;VIEWER={...VIEWER,state:'unavailable',detail:(String(reason||'viewer did not become ready').slice(0,180))+(retry?' · trying again':''),feed:null};
   $('#rsw').removeAttribute('src');rswFor=null;setMode('2d',true);
@@ -381,7 +386,7 @@ window.addEventListener('message',e=>{
   const v=viewerMessage(e,frame,VIEWER.origin);
   if(v&&mode==='3d'){
     if(v.state==='error'){viewerUnavailable(v.detail||'viewer reported an error');return;}
-    if(viewerCanReveal(v)){clearTimeout(VIEWER_TIMER);VIEWER_RETRIES=0;const first=VIEWER.state!=='ready',target=window.atlasFollowOther||(!window.atlasFreeCamera&&sel);VIEWER={...VIEWER,state:'ready',detail:'',feed:typeof v.feedConnected==='boolean'?v.feedConnected:null};if(first&&typeof groundReady==='function')groundReady();if(window.atlasFreeCamera&&!window.atlasFollowOther&&(first||!sel))frame?.postMessage({atlasFreeCamera:true},VIEWER.origin);else if(first&&target)frame?.postMessage({follow:target},VIEWER.origin);}
+    if(viewerCanReveal(v)){clearTimeout(VIEWER_TIMER);if(VIEWER.state!=='ready')VIEWER_READY_AT=Date.now();const first=VIEWER.state!=='ready',target=window.atlasFollowOther||(!window.atlasFreeCamera&&sel);VIEWER={...VIEWER,state:'ready',detail:'',feed:typeof v.feedConnected==='boolean'?v.feedConnected:null};if(first&&typeof groundReady==='function')groundReady();if(window.atlasFreeCamera&&!window.atlasFollowOther&&first)frame?.postMessage({atlasFreeCamera:true},VIEWER.origin);else if(first&&target)frame?.postMessage({follow:target},VIEWER.origin);}
     else if(VIEWER.state==='loading'&&typeof v.detail==='string')VIEWER.detail=v.detail.slice(0,180);
     showViewerStatus();
   }
@@ -397,7 +402,9 @@ function syncWorld(){
     url.searchParams.set('embed','0');url.searchParams.set('client','1');url.searchParams.set('fps','20');url.searchParams.set('scale',String(window.atlasQuality||1));
     url.searchParams.set('hideNamesFrom',new URL('api/hidden-names',document.baseURI).href);url.searchParams.set('highlightFrom',new URL('api/our-names',document.baseURI).href);
     if(Q.get('flight')==='0')url.searchParams.set('flight','0');if(Q.get('cache')==='0')url.searchParams.set('cache','0');
-    const target=window.atlasFollowOther||sel;if(target&&!window.atlasFreeCamera)url.searchParams.set('follow',target);rswFor=sel;sentMaxLevel=viewerMaxLevel();url.searchParams.set('ml',String(sentMaxLevel));f.src=url.href;
+    // An unread shared link chooses its own account or camera: following the account picked before it would make the
+    // viewer report that account back and replace the link.
+    const target=window.atlasFollowOther||sel;if(target&&!window.atlasFreeCamera&&!window.atlasLinkPending?.())url.searchParams.set('follow',target);rswFor=sel;sentMaxLevel=viewerMaxLevel();url.searchParams.set('ml',String(sentMaxLevel));f.src=url.href;
   }else if(rswFor!==sel&&sel&&!window.atlasFreeCamera&&!window.atlasFollowOther&&!window.atlasWallOn?.()){rswFor=sel;f.contentWindow?.postMessage({follow:sel},VIEWER.origin);}
   syncGround(f);
 }
@@ -426,7 +433,9 @@ window.atlasRoofsOff=()=>{try{return localStorage.getItem(ROOF_KEY)!=='0';}catch
 window.atlasSetRoofsOff=off=>{try{localStorage.setItem(ROOF_KEY,off?'1':'0');}catch{/* private window */}syncRoofs();};
 function viewerMaxLevel(){if(!window.atlasRoofsOff()||window.atlasFreeCamera)return 3;const name=String(window.atlasFollowOther||sel||'').toLowerCase(),row=(S?.roster||[]).find(r=>String(r?.[0]).toLowerCase()===name),b=(S?.bots||[]).find(x=>x.name.toLowerCase()===name),level=row?.[3]??b?.live?.level??b?.pos?.level;return Number.isInteger(level)&&level>=0&&level<=3?level:3;}
 function syncRoofs(){if(mode!=='3d'||VIEWER.state!=='ready'||window.atlasWallOn?.())return;const level=viewerMaxLevel();if(level===sentMaxLevel)return;sentMaxLevel=level;$('#rsw').contentWindow?.postMessage({maxLevel:level},VIEWER.origin);}
-setInterval(syncRoofs,1000);
+window.atlasSyncRoofs=syncRoofs;
+if(typeof setInterval==='function')setInterval(()=>{if(typeof document==='undefined'||!document.hidden)syncRoofs();},1000);
+if(typeof document!=='undefined'&&typeof document.addEventListener==='function')document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncRoofs();});
 
 function chainHud(){const el=$('#chain'),c=S.chain;if(!c){el.style.display='none';return}el.style.display='';
   const node=(n,fresh,cap,main,sub,tt)=>n?`<div class="cn${fresh?'':' cnoff'}" data-pick="${E(n)}" title="${E(tt)}"><span class="cap">${cap}</span><b>${main}</b><span class="dm ell">${E(n)}${sub?' · '+sub:''}</span></div>`:'';
@@ -440,7 +449,8 @@ let view='account',lane=0,detailPage=0,fleetPage=0,detailPages=1,fleetPages=1,bo
 const boardKey=s=>String(s||'').toLowerCase().replace(/^lava maze /,'').replace(/\s*\([^)]*\)\s*$/,'').replace(/[^a-z]/g,'');
 const liveBots=()=>S.bots.filter(b=>!b.practice&&!b.reserved);
 // A hosted file keeps its clock moving while it is current, so an observation is judged at the time the file was written.
-const observedAt=(at,age=300000)=>{const then=S.now-(S.hostedAge||0);return Number.isFinite(at)&&at>0&&at<=then&&then-at<age;};
+// A stale file keeps S.now at its own time, so hosted.at is that time; S.now minus hostedAge would count the age twice.
+const observedAt=(at,age=300000)=>{const h=S.hosted?.at,then=Number.isFinite(h)&&h>0?Math.min(h,S.now):S.now-(S.hostedAge||0);return Number.isFinite(at)&&at>0&&at<=then&&then-at<age;};
 const safeName=n=>String(n??'').replaceAll(MARK,'Main · reserved');
 const compact=n=>n==null||!Number.isFinite(n)?'—':Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1}).format(n);
 const age=at=>{const published=S?.hosted?.at,elapsed=S?.hostedAge,display=Number.isFinite(published)&&published>0&&Number.isFinite(elapsed)&&elapsed>=0?published+elapsed:NaN,now=Number.isFinite(display)?Math.max(Number.isFinite(S?.now)?S.now:0,display):S?.now;return Number.isFinite(at)&&at>0&&at<=now?ago(now-at):'?';};
@@ -448,9 +458,15 @@ const stateClass=s=>s==='observed'?'good':['failed','died','blocked'].includes(s
 const stateName=s=>({'observed':'observed','active-stale':'stale','unobserved':'unseen','reserved':'reserved','offline':'offline','ended':'ended','paused':'paused','blocked':'blocked','failed':'failed','died':'died'}[s]||'unknown');
 const metric=(label,value)=>`<div class="statbox"><b class="${String(value).length>7?'word':''}">${E(value)}</b><span>${E(label)}</span></div>`;
 const row=(label,value,cls='',title='')=>`<div class="data-row" data-row-key="${E(label)}" tabindex="0" title="${E(title||label)}"><span class="label">${E(label)}</span><b class="value ${cls}">${E(value)}</b></div>`;
+// Per board: `best` is the best recent rank (the #1 count needs a current read), else the best old one; `top` is the
+// best rank of all, recent or old. Entries are every listed account's rank rows plus the board's own best, which the
+// collector reads from every owned account (other sides too). The grid shows `top` (marked ~# when old), so it agrees
+// with the Best rank tile.
 function specialistRows(){
  return (S.boards||[]).map(board=>{const entries=liveBots().flatMap(b=>(b.ranks||[]).filter(r=>boardKey(r.board)===boardKey(board.board)).map(r=>({...r,name:b.name,at:r.at??b.ranksAt,recent:observedAt(r.at??b.ranksAt,600000)})));
-  const recent=entries.filter(r=>r.recent),best=(recent.length?recent:entries).sort((a,b)=>a.rank-b.rank)[0];return {...board,best};});
+  const own=board.best;if(Number.isFinite(own?.rank)&&own.rank>0&&!entries.some(r=>r.rank<=own.rank))entries.push({...own,recent:observedAt(own.at,600000)});
+  const byRank=entries.sort((a,b)=>a.rank-b.rank||(b.recent?1:0)-(a.recent?1:0)),recent=byRank.filter(r=>r.recent);
+  return {...board,best:recent[0]??byRank[0],top:byRank[0]};});
 }
 function goalPlanFor(g){const title={'Fleet & wealth':'Wealth / logistics / GE','Collection & gear':'Gear / collection','Quests · unlocks · 99s':'Coverage','Specialist hiscores':'Specialist hiscores','Main Overall':'Main Overall','Tick efficiency':'Efficiency / visibility'}[g.title];return S.objectives?.lanes?.find(l=>l.title===title);}
 function applyGoalPlan(g){const plan=goalPlanFor(g);return {...g,plan,next:S.objectives?.available&&plan?.next?plan.next:g.next};}
@@ -500,16 +516,19 @@ function inspect(){
  else if(view==='raw'){const b=S.bots.find(b=>b.name===sel);const text=safeName(JSON.stringify({account:b?.name,at:b?.at,goal:offlineGoal(b||{}),result:b?.lastRes||b?.result,phase:b?.phase,controller:b?.planJob,cleanup:b?.nativeProof},null,2));put(box,`<h3>Raw · ${E(safeName(b?.name))}</h3><pre class="evidence-page"></pre>`);const pre=box.querySelector('pre'),cols=Math.max(10,Math.floor(pre.clientWidth/7.3)),lines=text.split('\n').flatMap(line=>line.length?Array.from({length:Math.ceil(line.length/cols)},(_,i)=>line.slice(i*cols,(i+1)*cols)):['']),size=Math.max(1,Math.floor(pre.clientHeight/18)-1);detailPages=Math.max(1,Math.ceil(lines.length/size));detailPage=Math.min(detailPage,detailPages-1);pre.textContent=lines.slice(detailPage*size,(detailPage+1)*size).join('\n');}
  $('#detail-page').textContent=`${detailPage+1} / ${detailPages}`;$('#detail-prev').disabled=detailPage===0;$('#detail-next').disabled=detailPage>=detailPages-1;
 }
-function boardGrid(){if(!S.race?.rows?.length)boardMode='specialists';$('#board-mode').hidden=!S.race?.rows?.length;const pub=!!window.atlasOperator&&!window.atlasOperator(),specialist=specialistRows(),rows=(S.race?.rows?.length?S.race.rows:(S.boards||[]).map(b=>({label:b.board})));put('#board-grid',rows.map(r=>{const b=specialist.find(b=>boardKey(b.board)===boardKey(r.label))?.best,model=boardMode==='model',board=(S.boards||[]).find(x=>boardKey(x.board)===boardKey(r.label)),below=!b&&board?.kind==='value'&&board.cutoff,value=model?(r.real?.status==='WIN'?'WIN':r.real?.slack!=null?compact(r.real.slack):'?'):(b?(b.recent||pub?'#':'~#')+nf(b.rank):below?nf(board.cutoff.rank)+'+':'?'),cls=model?(r.real?.status==='WIN'?'win':r.real?.status==='LATE'?'late':'unknown'):(b?.recent?'':'unknown');return `<button class="board ${cls}" data-board="${E(r.label)}" aria-label="${E(r.label+': '+value)}" title="${E(model?'Main route model, not a game result':pub?r.label+': '+(b?'#'+nf(b.rank)+' · '+safeName(b.name)+' · read '+age(b.at)+' ago':below?'none of our accounts is in the top '+board.cutoff.rank:'no rank yet'):b?safeName(b.name)+' · '+age(b.at)+' old · tie rules unverified':below?'None of our accounts is in the top '+board.cutoff.rank+'; #'+board.cutoff.rank+' holds '+board.cutoff.text:'No owned rank observation')}">${skillIcon(r.label)}<span class="bname">${E(r.label)}</span><b class="${model&&r.real?.status==='LATE'?'bad':''}">${E(value)}</b></button>`}).join(''));$('#board-mode').textContent=boardMode==='model'?'Main model · ticks':'Specialists · rank';$('#board-age').textContent=boardMode==='model'?`Targets ${age(S.race?.sourceAt)} old`:pub?'':'~ = old rank · ? = unknown · #1 may tie';}
+function boardGrid(){
+// The RuneLite shell parks this panel out of view until the Hiscores plugin shows it: a parked grid that holds content
+// waits for the next render after it shows, instead of 24 boards and their icons made again at every render.
+const grid=$('#board-grid');if(grid&&grid._h&&grid.offsetParent===null&&typeof grid.getClientRects==='function'&&!grid.getClientRects().length)return;if(!S.race?.rows?.length)boardMode='specialists';$('#board-mode').hidden=!S.race?.rows?.length;const pub=!!window.atlasOperator&&!window.atlasOperator(),specialist=specialistRows(),rows=(S.race?.rows?.length?S.race.rows:(S.boards||[]).map(b=>({label:b.board})));put('#board-grid',rows.map(r=>{const b=specialist.find(b=>boardKey(b.board)===boardKey(r.label))?.top,model=boardMode==='model',board=(S.boards||[]).find(x=>boardKey(x.board)===boardKey(r.label)),below=!b&&board?.kind==='value'&&board.cutoff,value=model?(r.real?.status==='WIN'?'WIN':r.real?.slack!=null?compact(r.real.slack):'?'):(b?(b.recent||pub?'#':'~#')+nf(b.rank):below?nf(board.cutoff.rank)+'+':'?'),cls=model?(r.real?.status==='WIN'?'win':r.real?.status==='LATE'?'late':'unknown'):(b?.recent?'':'unknown');return `<button class="board ${cls}" data-board="${E(r.label)}" aria-label="${E(r.label+': '+value)}" title="${E(model?'Main route model, not a game result':pub?r.label+': '+(b?'#'+nf(b.rank)+' · '+safeName(b.name)+' · read '+age(b.at)+' ago':below?'none of our accounts is in the top '+board.cutoff.rank:'no rank yet'):b?safeName(b.name)+' · '+age(b.at)+' old · tie rules unverified':below?'None of our accounts is in the top '+board.cutoff.rank+'; #'+board.cutoff.rank+' holds '+board.cutoff.text:'No owned rank observation')}">${skillIcon(r.label)}<span class="bname">${E(r.label)}</span><b class="${model&&r.real?.status==='LATE'?'bad':''}">${E(value)}</b></button>`}).join(''));$('#board-mode').textContent=boardMode==='model'?'Main model · ticks':'Specialists · rank';$('#board-age').textContent=boardMode==='model'?`Targets ${age(S.race?.sourceAt)} old`:pub?'':'~ = old rank · ? = unknown · #1 may tie';}
 // The one way to change the watched account. An account in the world: the 3D camera flies to it and follows it.
 // Any other account: the panels change and the camera stops where it is, because that account has no place in the world.
-function pick(n){if(!n)return;if(n==='Main · reserved')n=MARK;const b=S?.bots?.find(b=>b.name===n),live=!!b?.inWorld&&!b.practice;window.atlasFollowOther=null;window.atlasDestination=null;window.atlasFreeCamera=!live;rswFor=null;if(!live&&mode==='3d'&&VIEWER.origin)$('#rsw').contentWindow?.postMessage({atlasFreeCamera:true},VIEWER.origin);sel=n;picked=true;if(!window.atlasClient)view='account';detailPage=0;render();}
+function pick(n){if(!n)return;if(n==='Main · reserved')n=MARK;const b=S?.bots?.find(b=>b.name===n),live=!!b?.inWorld&&!b.practice;window.atlasFollowOther=null;window.atlasDestination=null;window.atlasFreeCamera=!live;window.atlasFreeFor=live?null:n;rswFor=null;if(!live&&mode==='3d'&&VIEWER.origin)$('#rsw').contentWindow?.postMessage({atlasFreeCamera:true},VIEWER.origin);sel=n;picked=true;if(!window.atlasClient)view='account';detailPage=0;render();}
 // Any online player, followed by the 3D camera (a player lookup's Follow button); picking one of our accounts returns.
 window.atlasFollow3d=(name,allowLoading=false)=>{const frame=$('#rsw').contentWindow,ready=mode==='3d'&&VIEWER.state==='ready'&&frame;if(!/^[A-Za-z0-9_ -]{1,12}$/.test(name)||!ready&&!(allowLoading&&['checking','loading'].includes(VIEWER.state)))return false;window.atlasFreeCamera=false;window.atlasDestination=null;window.atlasFollowOther=name;if(ready)frame.postMessage({follow:name},VIEWER.origin);render();return true;};
 function choose(v){view=v;detailPage=0;render();}
-function render(){if(!S)return;S.bots??=[];if(!window.atlasFreeCamera&&!picked&&!S.bots.some(b=>b.name===sel&&b.operation==='observed'))sel=liveBots().find(b=>b.operation==='observed')?.name||(S.bots.some(b=>b.name===sel)?sel:null);
+function render(){if(!S)return;lastRenderAt=Date.now();S.bots??=[];if(!window.atlasFreeCamera&&!picked&&!S.bots.some(b=>b.name===sel&&b.operation==='observed'))sel=liveBots().find(b=>b.operation==='observed')?.name||(S.bots.some(b=>b.name===sel)?sel:null);
  $('#pause').textContent=S.objectives?.paused?'Ⅱ GAME WORK PAUSED':S.objectives?.available?'PLAN ACTIVE':'PLAN UNKNOWN';
- capacityView();goalCards();roster();inspect();boardGrid();syncWorld();loadMap();drawMap();
+ capacityView();goalCards();roster();inspect();boardGrid();syncWorld();if(mode==='2d')loadMap();drawMap();
  allocationView();
  const gain=latestGain(S.bots,S.now),gainEl=$('#latest-gain');gainEl.hidden=!gain;
  if(gain){const skill=gain.result.match(/trainSkill=(Attack|Strength|Defence)(?: |$)/)[1];gainEl.textContent=safeName(gain.name)+' · '+skill+' '+gain.counters.startLevel+'→'+gain.counters.finalLevel;gainEl.title='Completed batch: +'+nf(gain.counters.selectedXp)+' XP · '+age(gain.at)+' ago; click for evidence';gainEl.dataset.account=gain.name;}
@@ -534,16 +553,25 @@ window.addEventListener('resize',scheduleRender);window.onerror=m=>{$('#connecti
 // ticks. While that roster is fresh it decides who is online, where they stand and how many players the world holds.
 const LIVE_ROSTER_MS=30000;let LIVE_ROSTER=null,followedLive=null,SNAPSHOT=null;
 function withLiveRoster(j,live,now){
-  if(!j||!live||now-live.at>LIVE_ROSTER_MS)return j;
+  if(!j)return j;
+  if(!live||now-live.at>LIVE_ROSTER_MS)return withoutStalePresence(j,now);
   const seen=new Map(live.players.map(p=>[String(p[0]).toLowerCase(),p]));
   const bots=(j.bots||[]).map(b=>{
     if(b.practice)return b;
     const p=seen.get(String(b.name).toLowerCase());
     if(!p)return b.inWorld||b.operation==='observed'?{...b,inWorld:false,fresh:false,live:null,liveAt:now,operation:b.operation==='observed'?'offline':b.operation}:{...b,liveAt:now};
     const pos={x:p[1],z:p[2],level:p[3]};
-    return {...b,inWorld:true,pos,live:{name:b.name,...pos,combat:p[4],seen:now},lastSeen:now,liveAt:now,operation:['offline','unobserved'].includes(b.operation)?'observed':b.operation};
+    return {...b,inWorld:true,pos,live:{name:b.name,...pos,combat:p[4],seen:now},lastSeen:now,liveAt:now,operation:b.reserved?b.operation:'observed'};
   });
   return {...j,bots,roster:live.players,worldPlayers:live.players.length,world:{...j.world,players:live.players.length,connected:true}};
+}
+// A file past its refresh period (the hosted page keeps S.now at the file's time then) holds presence that is old news:
+// without a live roster, its accounts in the world show as offline, as the live roster shows an account it does not see.
+function withoutStalePresence(j,now){
+  const lag=now+(Number.isFinite(j.clockOffset)?j.clockOffset:0)-j.now;
+  if(!Array.isArray(j.bots)||!Number.isFinite(j.now)||!(lag>LIVE_ROSTER_MS))return j;
+  const bots=j.bots.map(b=>b.practice||!(b.inWorld||b.fresh||b.operation==='observed')?b:{...b,inWorld:false,fresh:false,live:null,operation:b.operation==='observed'?'offline':b.operation});
+  return bots.some((b,i)=>b!==j.bots[i])?{...j,bots}:j;
 }
 window.atlasLiveRoster=()=>!!LIVE_ROSTER&&Date.now()-LIVE_ROSTER.at<=LIVE_ROSTER_MS;
 // A follow asked for while the account was offline ends in the viewer, so it is asked again once the feed has the account.
@@ -553,8 +581,11 @@ function liveRosterIn(r){
   // The live feed still updates presence when the published snapshot cannot refresh.
   if(SNAPSHOT){S=withLiveRoster(SNAPSHOT,LIVE_ROSTER,Date.now());render();}
   const here=!!sel&&r.players.some(p=>String(p[0]).toLowerCase()===sel.toLowerCase());
+  // The published file can be 10 minutes old: a pick or a link can find an account out of the world that the feed has a
+  // moment later. A free camera that stood only for that absence (atlasFreeFor) ends then, and the page follows.
+  if(here&&window.atlasFreeCamera&&window.atlasFreeFor===sel&&!window.atlasFollowOther&&!window.atlasDestination){window.atlasFreeCamera=false;window.atlasFreeFor=null;followedLive=null;rswFor=null;render();}
   if(!here)followedLive=null;
-  else if(followedLive!==sel&&mode==='3d'&&VIEWER.state==='ready'&&!window.atlasFreeCamera&&!window.atlasFollowOther&&!window.atlasWallOn?.()){followedLive=sel;rswFor=sel;$('#rsw').contentWindow?.postMessage({follow:sel},VIEWER.origin);}
+  else if(followedLive!==sel&&mode==='3d'&&VIEWER.state==='ready'&&!window.atlasFreeCamera&&!window.atlasFollowOther&&!window.atlasLinkPending?.()&&!window.atlasWallOn?.()){followedLive=sel;rswFor=sel;$('#rsw').contentWindow?.postMessage({follow:sel},VIEWER.origin);}
 }
 window.atlasRosterIn=liveRosterIn;
 // A published state can hold one account twice, from two machines: the page keeps the row with the newer time.
@@ -570,9 +601,14 @@ function expandQuests(state){
   }
   return state;
 }
-function receive(j){expandQuests(j);if(Array.isArray(j?.bots))j.bots=oneRowPerName(j.bots);SNAPSHOT=j;S=withLiveRoster(j,LIVE_ROSTER,Date.now());lastReceived=Date.now();connected=true;try{render();document.atlasDisplayError=''}catch(e){document.atlasDisplayError=String(e?.message||e);console.error(e);connectionState()}}
+// A hosted heartbeat (shim.js, every 4 s) resends the same published file with a later clock, for the age texts. A full
+// render of it repeats the last render, so a resend renders at most every CLOCK_RENDER_MS. S still takes the new clock,
+// which the connection check reads. A new file, and a frame with no hosted time (the local server's stream), render.
+const CLOCK_RENDER_MS=15000;let lastRenderAt=0;
+const sameFile=(a,b)=>!!a&&!!b&&Number.isFinite(a.hosted?.at)&&a.hosted.at===b.hosted?.at&&a.pageVersion===b.pageVersion;
+function receive(j){expandQuests(j);if(Array.isArray(j?.bots))j.bots=oneRowPerName(j.bots);const resend=sameFile(j,SNAPSHOT)&&Date.now()-lastRenderAt<CLOCK_RENDER_MS;SNAPSHOT=j;S=withLiveRoster(j,LIVE_ROSTER,Date.now());lastReceived=Date.now();connected=true;if(resend)return;try{render();document.atlasDisplayError=''}catch(e){document.atlasDisplayError=String(e?.message||e);console.error(e);connectionState()}}
 
-setInterval(()=>{if(SNAPSHOT&&LIVE_ROSTER&&!window.atlasLiveRoster()){LIVE_ROSTER=null;S=SNAPSHOT;render();}},5000);
+setInterval(()=>{if(SNAPSHOT&&LIVE_ROSTER&&!window.atlasLiveRoster()){LIVE_ROSTER=null;S=withLiveRoster(SNAPSHOT,null,Date.now());render();}},5000);
 if(STATIC)fetch('/api/state').then(r=>r.json()).then(receive).catch(()=>{connected=false;connectionState()});else{let version=null;const es=new EventSource('/events');es.onmessage=e=>{const j=JSON.parse(e.data);if(version&&j.pageVersion!==version){location.reload();return}version=j.pageVersion;receive(j)};es.onerror=()=>{connected=false;connectionState()};setInterval(connectionState,2000)}
 
-</script><script src="map-shell.js?v=089570a37f"></script><script src="xp-tracker.js?v=004a9fbc4b"></script><script src="client-shell.js?v=1b3d32d428"></script><script src="operations.js?v=9c2e522e73"></script></body></html>
+</script><script src="map-shell.js?v=5e9e75ab38"></script><script src="xp-tracker.js?v=ad3ab387ba"></script><script src="client-shell.js?v=ebcf1501f6"></script><script src="operations.js?v=f35c4bb140"></script></body></html>
