@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { BOARDS, boardRows, buildState, category, playerRows, Roster, type Known, type RosterRow, type TopRow } from '../scripts/publish';
+import { BOARDS, boardRows, buildState, category, gameDialAddress, playerRows, Roster, type Known, type RosterRow, type TopRow } from '../scripts/publish';
 
 const span = (ticks: string, time: string) => `<span title="${ticks} ticks normalized to 400 ms per tick">${time}</span>`;
 const PLAYER_PAGE = `<table><tr><td>Skill</td><td>Rank</td><td>Level</td><td>Time</td></tr>
@@ -21,6 +21,13 @@ describe('hiscore pages', () => {
     });
     test('the category of a board is its place in the skill list of the server', () => {
         expect([category('Overall'), category('Attack'), category('Mining'), category('Runecraft')]).toEqual([0, 1, 15, 21]);
+    });
+    test('gameDialAddress adapts the exact demo host without changing explicit custom servers', () => {
+        expect(gameDialAddress('rs-sdk-demo.fly.dev')).toBe('rs-sdk.maxbittker.com');
+        expect(gameDialAddress('wss://rs-sdk-demo.fly.dev/worldfeed')).toBe('wss://rs-sdk.maxbittker.com/worldfeed');
+        expect(gameDialAddress('https://rs-sdk-demo.fly.dev/hiscores?category=0')).toBe('https://rs-sdk.maxbittker.com/hiscores?category=0');
+        expect(gameDialAddress('wss://world.example:8443/worldfeed')).toBe('wss://world.example:8443/worldfeed');
+        expect(gameDialAddress('https://rs-sdk-demo.fly.dev.other.example/hiscores')).toBe('https://rs-sdk-demo.fly.dev.other.example/hiscores');
     });
 });
 

@@ -162,11 +162,13 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
   // prayer is the server's percent (100 none, 115 for +15%): floor(level × prayer / 100) before the +8. The active prayer
   // is not reported, so the range shown is without one, and the melee top with +15% follows it.
   const maxHit=(level,bonus,style,prayer=100)=>Math.floor(((Math.floor(level*Math.max(100,prayer)/100)+8+style)*(bonus+64)+320)/640);
+  // Accurate stance to aggressive stance; one number when both stances hit the same.
+  const hitSpan=(level,bonus)=>{const lo=maxHit(level,bonus,0),hi=maxHit(level,bonus,3);return lo===hi?String(lo):lo+'–'+hi;};
   function equipStats(b){
     const t=wornBonuses(b);if(!t)return '';
     const sg=v=>(v>0?'+':'')+v,cells=(from,names)=>names.map((n,i)=>'<i title="'+n+'">'+sg(t[from+i])+'</i>').join('');
     const str=curLevel(b,'Strength'),rng=curLevel(b,'Ranged'),weapon=b.equipment.find(e=>e.slot===3),ranged=(equipmentValue(itemBonusData,weapon)?.[4]||0)>0;
-    const hits=[Number.isFinite(str)&&!ranged?'Melee '+maxHit(str,t[10],0)+'–'+maxHit(str,t[10],3)+' · prayer '+maxHit(str,t[10],3,115):'',ranged&&Number.isFinite(rng)?'Ranged '+maxHit(rng,t[11],0)+'–'+maxHit(rng,t[11],3):''].filter(Boolean);
+    const hits=[Number.isFinite(str)&&!ranged?'Melee '+hitSpan(str,t[10])+' · prayer '+maxHit(str,t[10],3,115):'',ranged&&Number.isFinite(rng)?'Ranged '+hitSpan(rng,t[11]):''].filter(Boolean);
     {const sp=bestSpell(b);if(sp)hits.push('Magic '+sp.name+' '+sp.max+(sp.charge?' (30 charged)':'')+' ×'+sp.casts);}
     const names=['Stab','Slash','Crush','Magic','Range'];
     const speed=typeof weaponSpeedData!=='undefined'&&weapon?equipmentValue(weaponSpeedData,weapon):null;
@@ -214,15 +216,25 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
   function bestSpell(b){
     if(!spellbookData?.combat?.length||!Array.isArray(b?.inventory))return null;
     const mg=curLevel(b,'Magic');if(!Number.isFinite(mg))return null;
-    const worn=new Set((b.equipmentObserved===false?[]:b.equipment||[]).map(e=>e?.name));
-    let best=null;for(const [name,lv,max,runes,staff,exp] of spellbookData.combat){if(lv>mg||(staff&&!worn.has(staff)))continue;const casts=runeCasts(b,runes);if(casts>0&&Number.isFinite(casts)&&(!best||max>best.max)){const charge=mg>=80&&/^(Saradomin Strike|Claws of Guthix|Flames of Zamorak)$/.test(name)&&runeCasts(b,[['Blood rune',3],['Fire rune',3],['Air rune',3]])>=1;best={name,max,casts,charge,xp:(exp||0)*2.5};}}
+    const invCounts=new Map();for(const i of b.inventory)if(i?.name)invCounts.set(i.name,(invCounts.get(i.name)||0)+(i.count||1));
+    const equip=b.equipmentObserved===false?[]:b.equipment||[];
+    const worn=new Set();let weapon=null;for(const e of equip){if(e?.name)worn.add(e.name);if(e?.slot===3)weapon=e.name;}
+    const free=new Set();if(weapon&&spellbookData.staffs)for(const [r,s] of Object.entries(spellbookData.staffs))if(Array.isArray(s)&&s.includes(weapon))free.add(r);
+    const castsOf=runes=>{let m=Infinity;for(let i=0;i<runes.length;i++){const [r,c]=runes[i];if(free.has(r))continue;const n=Math.floor((invCounts.get(r)||0)/c);if(n<m)m=n;if(m<=0)return 0;}return m;};
+    let best=null;for(const [name,lv,max,runes,staff,exp] of spellbookData.combat){if(lv>mg||(staff&&!worn.has(staff)))continue;const casts=castsOf(runes);if(casts>0&&Number.isFinite(casts)&&(!best||max>best.max)){const charge=mg>=80&&/^(Saradomin Strike|Claws of Guthix|Flames of Zamorak)$/.test(name)&&castsOf([['Blood rune',3],['Fire rune',3],['Air rune',3]])>=1;best={name,max,casts,charge,xp:(exp||0)*2.5};}}
     return best;
   }
   function teleCasts(b){
     if(!spellbookData||!Array.isArray(b?.inventory))return [];
-    const have=n=>b.inventory.filter(i=>i?.name===n).reduce((t,i)=>t+(i.count||1),0),weapon=b.equipmentObserved===false?null:b.equipment?.find(e=>e.slot===3)?.name;
-    const free=new Set(Object.entries(spellbookData.staffs||{}).filter(([,s])=>Array.isArray(s)&&s.includes(weapon)).map(([r])=>r)),mg=curLevel(b,'Magic');
-    return spellbookData.spells.map(([name,lv,runes])=>({name,lv,casts:Math.min(...runes.map(([r,c])=>free.has(r)?Infinity:Math.floor(have(r)/c))),can:Number.isFinite(mg)?mg>=lv:null})).filter(s=>s.casts>0&&Number.isFinite(s.casts));
+    const invCounts=new Map();for(const i of b.inventory)if(i?.name)invCounts.set(i.name,(invCounts.get(i.name)||0)+(i.count||1));
+    const weapon=b.equipmentObserved===false?null:b.equipment?.find(e=>e.slot===3)?.name;
+    const free=new Set();if(weapon&&spellbookData.staffs)for(const [r,s] of Object.entries(spellbookData.staffs))if(Array.isArray(s)&&s.includes(weapon))free.add(r);
+    const mg=curLevel(b,'Magic'),out=[];
+    for(const [name,lv,runes] of spellbookData.spells){
+      let casts=Infinity;for(let i=0;i<runes.length;i++){const [r,c]=runes[i];if(free.has(r))continue;const n=Math.floor((invCounts.get(r)||0)/c);if(n<casts)casts=n;if(casts<=0)break;}
+      if(casts>0&&Number.isFinite(casts))out.push({name,lv,casts,can:Number.isFinite(mg)?mg>=lv:null});
+    }
+    return out;
   }
   const teleLine=b=>{const l=teleCasts(b),note=b?.equipmentObserved===false?'; equipment not reported; counts use pack runes.':'';return l.length?'<p class="tele-casts" title="'+E(l.map(s=>s.name+' ×'+s.casts+(s.can==null?' (Magic level not reported)':s.can?'':' (Magic '+s.lv+' needed)')).join(', ')+note)+'">Tele: '+l.map(s=>'<span class="'+(s.can===true?'':'tele-low')+'" title="'+E(s.name+' · Magic '+s.lv+(s.can==null?' (Magic level not reported)':s.can?'':' (too low)')+note)+'">'+E(s.name.slice(0,3))+' ×'+s.casts+'</span>').join(' · ')+'</p>':'';};
   // Items kept on death (RuneLite's Items Kept on Death): in the Wilderness, the 3 items the account keeps (pvpState,
@@ -349,7 +361,7 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
       else{const bots=S.bots.filter(x=>!x.practice&&!x.reserved).sort((x,y)=>(y.inWorld?1:0)-(x.inWorld?1:0)||x.name.localeCompare(y.name));
       html='<h3>Friends List</h3><p style="text-align:center">Friends: '+bots.filter(x=>x.inWorld).length+' online / '+bots.length+'</p><div class="game-list friends-list">'+bots.map(x=>`<button data-friend="${E(x.name)}" title="${E(safeName(x.name))}${x.goal?' · '+E(x.goal):''}"><span>${E(safeName(x.name))}</span><span class="${x.inWorld?'friend-on':'friend-off'}">${x.inWorld?(window.atlasOperator()?E(x.side||'local'):'Online'):'Offline'}</span></button>`).join('')+'</div><button class="game-control" data-open-plugin="fleet">Fleet plugin</button>';}}
     if(selectedTab==='settings')html='<h3 class="cyan">Game Options</h3><label>Display mode<select id="game-display"><option value="open">Sidebar open</option><option value="closed" '+(app.classList.contains('client-collapsed')?'selected':'')+'>Game only</option></select></label><label>Render quality<select id="game-quality"><option value="1">Sharp</option><option value="0.75">Balanced</option><option value="0.5">Light</option></select></label>'+(window.FleetShim?'<label>Roofs<select id="game-roofs"><option value="off">Removed</option><option value="on" '+(window.atlasRoofsOff()?'':'selected')+'>Shown</option></select></label>':'')+'<button class="game-control" data-toggle-chat>Show / hide chatbox</button><button class="game-control" data-places>Places & camera</button>'+(window.atlasOperator()?'<button class="game-control" data-open-plugin="machine">Performance</button>':'');
-    if(selectedTab==='logout'){const owner=window.FleetShim?.signedIn?.();html='<p style="text-align:center">'+(owner?'Logged in as '+E(owner)+'.':'You are watching as a spectator.')+'</p><p class="game-muted">Account sessions belong to their workers; logging out here never logs a bot out.</p><button class="game-control" data-logout>Click here to logout</button><button class="game-control" data-open-plugin="fleet">View active sessions</button>';}
+    if(selectedTab==='logout'){const owner=window.FleetShim?.signedIn?.();html='<p style="text-align:center">'+(owner?'Logged in as '+E(owner)+'.':window.FleetShim?'You are watching as a spectator.':'This is the local operator console.')+'</p><p class="game-muted">Account sessions belong to their workers; logging out here never logs a bot out.</p><button class="game-control" data-logout>Click here to logout</button><button class="game-control" data-open-plugin="fleet">View active sessions</button>';}
     if(selectedTab==='prayer'){
       const pr=level('Prayer'),lv=pr?.level??0,cur=pr?.currentLevel??lv,bon=wornBonuses(b)?.[12]??0,active=Array.isArray(b?.progressionContext?.prayers)?b.progressionContext.prayers:null;
       const prayers=[['Thick Skin',1,'thick-skin',3,'+5% Defence'],['Burst of Strength',4,'burst-of-strength',3,'+5% Strength'],['Clarity of Thought',7,'clarity-of-thought',3,'+5% Attack'],['Rock Skin',10,'rock-skin',6,'+10% Defence'],['Superhuman Strength',13,'superhuman-strength',6,'+10% Strength'],['Improved Reflexes',16,'improved-reflexes',6,'+10% Attack'],['Rapid Restore',19,'rapid-restore',1,'2× stat restore'],['Rapid Heal',22,'rapid-heal',2,'2× HP restore'],['Protect Item',25,'protect-item',2,'Keep +1 item on death'],['Steel Skin',28,'steel-skin',12,'+15% Defence'],['Ultimate Strength',31,'ultimate-strength',12,'+15% Strength'],['Incredible Reflexes',34,'incredible-reflexes',12,'+15% Attack'],['Protect from Magic',37,'protect-from-magic',12,'Blocks magic hits'],['Protect from Missiles',40,'protect-from-missiles',12,'Blocks ranged hits'],['Protect from Melee',43,'protect-from-melee',12,'Blocks melee hits']];
@@ -563,7 +575,8 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
   function bankedXp(b,skill){const acts=skillActions?.[String(skill).toLowerCase()],X=window.atlasXp;if(!acts||!Array.isArray(b?.bank)||!X||/^fishing$/i.test(String(skill)))return null;
     const s=(b.skills||[]).find(x=>x.name.toLowerCase()===String(skill).toLowerCase()),lvl=s?.xp!=null?X.levelForXp(s.xp):(s?.level??1),best=new Map();
     for(const a of acts){const ids=a[5]||[],id=ids[0];if(!id||!ids.every(x=>x===id)||a[1]>lvl||!(a[2]>0)||a[4].includes(a[3][0]))continue;const k=ids.length,cur=best.get(id);if(!cur||a[2]/k>cur.xp/cur.k)best.set(id,{k,xp:a[2]});}
-    let xp=0,items=0;for(const it of b.bank){const v=it&&best.get(it.baseId??it.id);if(v){const n=Math.floor((it.count||1)/v.k);xp+=n*v.xp;items+=n*v.k;}}
+    if(!best.size)return null;
+    let xp=0,items=0;for(let i=0;i<b.bank.length;i++){const it=b.bank[i];const v=it&&best.get(it.baseId??it.id);if(v){const n=Math.floor((it.count||1)/v.k);xp+=n*v.xp;items+=n*v.k;}}
     return xp?{xp:Math.round(xp),items,level:s?.xp!=null?X.levelForXp(s.xp+xp):null}:null;}
   // Best training spot (Skill Calculator): for woodcutting or mining, the best tree or rock the account can use at its
   // level (skill-actions.json, resources.json; normal trees are not in resources.json) and the nearest one on its floor.
@@ -635,8 +648,10 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
     if(!b||!hasXpData){
       const botsList=typeof S!=='undefined'&&S&&Array.isArray(S.bots)?S.bots:[];
       const live=botsList.filter(x=>x.fresh&&!x.practice&&!x.reserved&&(!x.remote||x.xpPerHour>0)),idle=x=>window.atlasXp.efficiency(x.timeline)?.idle??-1;
-      live.sort(xpSort==='waste'?(x,y)=>idle(y)-idle(x):(x,y)=>(y.xpPerHour||0)-(x.xpPerHour||0));
-      const sort=live.length?`<div class="xp-buttons"><span class="xp-muted">Sort</span><button class="xp-reset${xpSort==='rate'?' on':''}" data-xp-sort="rate">XP/hr</button><button class="xp-reset${xpSort==='waste'?' on':''}" data-xp-sort="waste">Most idle</button></div>`:'';
+      // Most idle needs a tick timeline, which the public file never carries: with none, the sort is by XP/hr only.
+      const timed=live.some(x=>idle(x)>=0),waste=timed&&xpSort==='waste';
+      live.sort(waste?(x,y)=>idle(y)-idle(x):(x,y)=>(y.xpPerHour||0)-(x.xpPerHour||0));
+      const sort=live.length&&timed?`<div class="xp-buttons"><span class="xp-muted">Sort</span><button class="xp-reset${waste?'':' on'}" data-xp-sort="rate">XP/hr</button><button class="xp-reset${waste?' on':''}" data-xp-sort="waste">Most idle</button></div>`:'';
       put(panel,'<div class="xp-panel"><div class="xp-box"><div class="xp-head"><span>'+(b?E(safeName(b.name)):'XP Tracker')+'</span></div><span class="xp-muted">'+(!b?'Choose an account in the title bar, or one below.':window.atlasOperator()?'The '+E(b.side)+' side shares levels, not XP.':'No XP data for this account.')+'</span>'+sort+'</div>'+(live.map(x=>{const e=window.atlasXp.efficiency(x.timeline),ts=typeof trainedSkill==='function'?trainedSkill(x):X.activeSkill?.(x);return `<button class="xp-box xp-row xp-pick" data-xp-focus="${E(x.name)}"><img src="${asset(ts?'skill-'+skillFile(ts)+'.png':'rl-xp.png')}" alt=""><span class="xp-pick-main"><span class="xp-pick-line"><span class="xp-name">${E(safeName(x.name))}</span><span class="xp-gain">${x.xpPerHour?nf(Math.round(x.xpPerHour))+' XP/hr':'—'}</span></span>${e?tickStrip(x.timeline.slice(-100),'xp-ticks xp-ticks-small')+`<span class="xp-meta"><span class="${e.idle>=25?'xp-bad':''}">${Math.round(e.idle)}% idle</span><span>${e.waste?TICK_LABEL[e.waste.kind]+' '+Math.round(e.waste.share)+'%':''}</span></span>`:''}</span></button>`;}).join('')||(b?'':'<div class="xp-box"><span class="xp-muted">No account with XP data is playing now.</span></div>'))+'</div>');restore();return;}
     const store=xpStore(),prevBase=store[b.name];
     if(prevBase&&prevBase.started!==(b.started??null)&&prevBase.xp&&X.archiveSession){const entry=X.archiveSession(store,b,now,{tickMs});if(entry)store.__history=X.recordSessionHistory?.(store.__history,safeName(b.name),entry);}
@@ -1072,12 +1087,20 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
     // death and on the respawn wait gives no cast XP.
     // Overkill: a hit of 0 to max takes no more than the NPC has, so a swing does chance x the mean of min(hit, hitpoints)
     // (an 8 hitpoint cow wastes most of a 14 hit). The last swing of a kill can still overkill more; this counts the cap.
-    const capped=hp=>{let t=0;for(let d=0;d<=max;d++)t+=Math.min(d,hp);return t/(max+1);};
+    const capped=hp=>{if(hp>=max)return max/2;if(hp<=0)return 0;const m=Math.floor(hp);return (m*(m+1)/2+(max-m)*hp)/(max+1);};
     // A kill cycle is the swings of a kill, plus 2 ticks for the death and the next target. Each spawn gives one kill per
     // fight plus respawn (the respawn starts at the death), so a cycle is no shorter than (kill + respawn) over the spawns
     // of that name (npc-spawns.json; few spawns make the account wait). Walking is not counted.
     // safeOnly (Combat training): only the spawns outside the Wilderness count, as the training tip sends the account there.
-    const spawnRow=typeof npcSpawns!=='undefined'&&npcSpawns?npcSpawns.find(r=>r[0]===name):null,wl=safeOnly&&typeof wildLevel==='function'?wildLevel:null;
+    let spawnRow=null;
+    if(typeof npcSpawns!=='undefined'&&npcSpawns){
+      if(!hourRates._spawns||hourRates._spawnsRef!==npcSpawns){
+        const map=new Map();for(let i=0;i<npcSpawns.length;i++){const row=npcSpawns[i];if(!map.has(row[0]))map.set(row[0],row);}
+        hourRates._spawnsRef=npcSpawns;hourRates._spawns=map;
+      }
+      spawnRow=hourRates._spawns.get(name)||null;
+    }
+    const wl=safeOnly&&typeof wildLevel==='function'?wildLevel:null;
     let spawns=0;if(spawnRow)for(let i=0;i+1<spawnRow[3].length;i+=3)if(!wl||!wl({x:spawnRow[3][i],z:spawnRow[3][i+1]}))spawns++;if(spawnRow)spawns=Math.max(1,spawns);
     const rates=list.map(v=>{const dmg=chance(v)*capped(v[13]),kill=dmg>0?(v[13]/dmg)*speed*tickSec+2*tickSec:0,wait=spawns&&v.length>15?(kill+v[15]*tickSec)/spawns:0,k=kill>0?3600/Math.max(kill,wait):0;return {k,xp:magic?k*((v[13]/dmg)*spell.xp+v[13]*50*v[14]/1000):k*v[13]*100*v[14]/1000};}).filter(r=>r.k>0);
     if(!rates.length)return null;const ks=rates.map(r=>r.k),xs=rates.map(r=>r.xp);
@@ -1150,7 +1173,7 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
     const rows=respawnRows();if(!rows.length)return '';const t=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
     return `<div class="xp-box"><div class="xp-head"><span>Respawns</span><span class="xp-muted">around the 3D view</span></div>${rows.map(r=>{const p=r.left!=null&&r.total?Math.round(100*(1-r.left/r.total)):0;return `<div class="xp-meta respawn-row"><span><i class="respawn-pie" style="--p:${p}"></i>${E(r.name)} <i class="xp-muted">${r.x}, ${r.z}</i></span><span>${r.left!=null?t(r.left):r.range?t(r.range[0])+'–'+t(r.range[1]):'depleted'}</span></div>`;}).join('')}</div>`;
   }
-  setInterval(()=>{if(selectedPlugin==='world'&&depletedNow.list.length&&body.dataset.plugin==='world')refreshWorld();if(depletedNow.list.length)overlaySync();},1000);
+  setInterval(()=>{if(document.hidden)return;if(selectedPlugin==='world'&&depletedNow.list.length&&body.dataset.plugin==='world')refreshWorld();if(depletedNow.list.length)overlaySync();},1000);
   // Party (RuneLite's Party panel) for the PK team: one card per playing account in the Wilderness or with a PK goal,
   // with hitpoints, prayer, run energy, food left (pack items that heal, from item-stats.json), the Wilderness level and
   // how many players can attack it. A card is red while someone can attack it or its hitpoints are below 40%.
@@ -1160,7 +1183,7 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
     const sk=n=>x.skills?.find(s=>s.name===n),pr=sk('Prayer'),hp=recordedHp(x),current=currentHp(x),food=(x.inventory||[]).filter(i=>i&&/\bheals\b/i.test(itemStats[i.name]||'')).reduce((n,i)=>n+(i.count||1),0);
     const w=wildLevel(x.pos),p=w?pvpState(x):null,threats=p?.threats.length??0,multi=!!p?.multi,outOfFood=w>0&&x.inventoryObserved!==false&&!food,low=current?current.now/current.max<0.4:false;
     const bar=(now,max,cls)=>`<div class="party-bar ${cls}"><i style="width:${max?Math.max(0,Math.min(100,Math.round(100*now/max))):0}%"></i><span>${now??'?'} / ${max??'?'}</span></div>`;
-    return `<button class="party-card${threats||low||outOfFood?' party-alert':''}" data-world-follow="${E(x.name)}" title="Watch ${E(safeName(x.name))}"><div class="xp-head"><span>${E(safeName(x.name))}</span><span class="xp-muted">combat ${x.combat??'?'}${w?' · wildy '+w+(multi?' · multi':''):''}</span></div>${bar(hp?.now,hp?.max,'party-hp')}${hp&&!current?'<small class="xp-muted">Hitpoints'+E(healthNote(x))+'</small>':''}${bar(pr?.currentLevel??pr?.level,pr?.level,'party-prayer')}<div class="xp-meta"><span>Run <b>${x.runEnergy??'?'}%</b></span><span class="${outOfFood?'xp-bad':''}">Food <b>${food}</b></span><span class="${threats?'xp-bad':''}">${threats} can attack</span></div></button>`;
+    return `<button class="party-card${threats||low||outOfFood?' party-alert':''}" data-world-follow="${E(x.name)}" title="Watch ${E(safeName(x.name))}"><div class="xp-head"><span>${E(safeName(x.name))}</span><span class="xp-muted">combat ${x.combat??'?'}${w?' · wildy '+w+(multi?' · multi':''):''}</span></div>${bar(hp?.now,hp?.max,'party-hp')}${hp&&!current?'<small class="xp-muted">Hitpoints'+E(healthNote(x))+'</small>':''}${bar(pr?.currentLevel??pr?.level,pr?.level,'party-prayer')}<div class="xp-meta"><span>Run <b>${x.runEnergy!=null?x.runEnergy+'%':'—'}</b></span><span class="${outOfFood?'xp-bad':''}">Food <b>${food}</b></span><span class="${threats?'xp-bad':''}">${threats} can attack</span></div></button>`;
   }
   function partyBox(){const m=partyMembers();return m.length?`<div class="xp-box"><div class="xp-head"><span>Party</span><span class="xp-muted">${m.length} PK account${m.length===1?'':'s'}</span></div><div class="party-grid">${m.map(partyCard).join('')}</div></div>`:'';}
   function worldPanel(){
@@ -1190,10 +1213,25 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
     const resolve=wo.resolveTarget||(typeof window!=='undefined'&&window.atlasWildOverlay?.resolveTarget);
     const routes=(S?.bots||[]).filter(x=>!x.practice&&!x.reserved&&x.inWorld&&(x.live||x.pos)).map(x=>{const p=x.live||x.pos,t=resolve?.(x);return t&&(t.x!==p.x||t.z!==p.z)?`<div class="xp-meta"><span>${E(typeof safeName==='function'?safeName(x.name):x.name)}</span><span>→ ${E(t.label)} (${t.x}, ${t.z})</span></div>`:'';}).filter(Boolean).join('');
     if(!bandsHtml&&!hotspotsHtml&&!routes)return '';
-    return `<div class="xp-box"><div class="xp-head" title="Rev 289 Wilderness danger cutoffs (Lvl 20 standard tele, Lvl 30 glory, Lvl 31+ blocked) and PvP/resource hotspots."><span>Wilderness hotspots &amp; bands</span><span class="xp-muted">click to pan 2D</span></div>${bandsHtml}${hotspotsHtml}${routes}</div>`;
+    return `<div class="xp-box"><div class="xp-head" title="Rev 289 Wilderness danger cutoffs (Lvl 20 standard tele, Lvl 30 glory, Lvl 31+ blocked) and PvP/resource hotspots."><span>Wilderness hotspots &amp; bands</span><span class="xp-muted">click to pan</span></div>${bandsHtml}${hotspotsHtml}${routes}</div>`;
+  }
+  // The public file has no wilderness list. The roster (the live world feed while it is fresh) holds the same players,
+  // so the list comes from it, by the rule of world-view.ts wildernessView.
+  function wildernessList(){
+    if(Array.isArray(S.wilderness))return S.wilderness;
+    const ours=new Set((S.bots||[]).filter(b=>!b.practice).map(b=>String(b.name).toLowerCase())),out=[];
+    for(const r of S.roster||[]){
+      if(!Array.isArray(r))continue;
+      const [name,x,z,plane,combat]=r;
+      if(typeof name!=='string'||!Number.isFinite(x)||!Number.isFinite(z)||x<2944||x>3391)continue;
+      const south=z>=3520&&z<4000?3520:z>=9920&&z<10400?9920:0;if(!south)continue;
+      const wild=Math.floor((z-south)/8)+1,cb=Number.isFinite(combat)&&combat>=3?combat:null;
+      out.push({name,fleet:ours.has(name.toLowerCase()),x,z,plane:plane||0,combat,wild,minCombat:cb?Math.max(3,cb-wild):null,maxCombat:cb?Math.min(126,cb+wild):null});
+    }
+    return out.sort((a,b)=>Number(a.fleet)-Number(b.fleet)||b.wild-a.wild||a.name.localeCompare(b.name));
   }
   function wildernessWatchBox(){
-    const list=S.wilderness||[];
+    const list=wildernessList();
     if(!list.length)return '';
     const rivals=list.filter(w=>!w.fleet),ourWild=(S.bots||[]).filter(b=>!b.practice&&!b.reserved&&b.inWorld&&wildLevel(b.pos));
     return `<div class="xp-box"><div class="xp-head" title="Online players spotted inside the Wilderness rectangle in the last 30 seconds."><span>Wilderness watch</span><span class="${rivals.length?'xp-bad':'xp-muted'}">${rivals.length} rival${rivals.length===1?'':'s'} · ${list.length} total</span></div>`+list.slice(0,12).map(w=>{const hit=!w.fleet&&ourWild.some(b=>canAttack({pos:{x:w.x,z:w.z,level:w.plane??0},combat:w.combat},b)),multi=inMulti({x:w.x,z:w.z,level:w.plane??0});return `<div class="xp-meta"><span class="spot-names">${nameButtons([w.name],1)}${w.fleet?' <i class="xp-muted">ours</i>':''}${hit?' <b class="xp-bad" title="Within combat bracket of our Wilderness account">· can attack ours</b>':''}</span><span>cb ${w.combat} · wildy ${w.wild}${multi?' · multi':''}${w.minCombat?' ('+w.minCombat+'-'+w.maxCombat+')':''} · ${E(placeOf(w.x,w.z))}</span></div>`;}).join('')+(list.length>12?`<div class="xp-meta"><span class="xp-muted">+${list.length-12} more in Wilderness</span></div>`:'')+'</div>';
@@ -1278,17 +1316,39 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
   // server's (pvp_combat.rs2): both in the Wilderness, combat levels apart by at most the lower Wilderness level.
   // Roster rows are [name, x, z, level, combat]. Players up to 30 tiles away count.
   const canAttack=(a,b)=>{const w=Math.min(wildLevel(a.pos),wildLevel(b.pos));return w>=1&&Number.isFinite(a.combat)&&Number.isFinite(b.combat)&&Math.abs(a.combat-b.combat)<=w;};
-  const inMulti=p=>!p||typeof multiLines==='undefined'||!multiLines?.length?false:multiLines.reduce((n,[x0,z0,x1,z1,l])=>(l===(p.level||0)&&x0===x1&&x0>p.x&&p.z>=z0&&p.z<z1?n+1:n),0)%2===1;
+  const inMulti=p=>{if(!p||typeof multiLines==='undefined'||!multiLines?.length)return false;const pl=p.level||0,px=p.x,pz=p.z;let n=0;for(let i=0;i<multiLines.length;i++){const e=multiLines[i];if(e[4]===pl&&e[0]===e[2]&&e[0]>px&&pz>=e[1]&&pz<e[3])n++;}return (n&1)===1;};
   function pvpState(b){
-    if(!b?.inWorld||!b.pos)return null;
+    const memo=typeof pvpMemo!=='undefined'?pvpMemo:null;
+    if(memo&&b&&memo.has(b))return memo.get(b);
+    if(!b?.inWorld||!b.pos){if(memo&&b)memo.set(b,null);return null;}
     const gearKnown=Array.isArray(b.equipment)&&b.equipmentObserved!==false,packKnown=Array.isArray(b.inventory),unobserved=[!gearKnown?'equipment':'',!packKnown?'inventory':''].filter(Boolean).join(' and ');
-    const carried=[...(gearKnown?b.equipment:[]),...(packKnown?b.inventory:[])].filter(i=>i&&i.count>0&&i.name),unpriced=carried.filter(i=>!price(i)).length,incomplete=!!unobserved||unpriced>0;
-    const risk=carried.reduce((n,i)=>n+(price(i)?.value??0)*i.count,0);
-    const kept=incomplete?[]:carried.flatMap(i=>Array.from({length:Math.min(i.count,3)},()=>({...i,value:price(i)?.value??0}))).sort((x,y)=>y.value-x.value).slice(0,3);
-    const keptValue=incomplete?null:kept.reduce((n,i)=>n+i.value,0),fleet=new Set(S.bots.map(x=>x.name.toLowerCase()));
-    const threats=(S.roster||[]).filter(r=>r[3]===(b.pos.level||0)&&String(r[0]).toLowerCase()!==b.name.toLowerCase()).map(r=>({name:String(r[0]),pos:{x:r[1],z:r[2]},combat:r[4],dist:Math.max(Math.abs(r[1]-b.pos.x),Math.abs(r[2]-b.pos.z)),ours:fleet.has(String(r[0]).toLowerCase())}))
-      .filter(p=>p.dist<=30&&!p.ours&&canAttack({pos:b.pos,combat:b.combat},p)).sort((x,y)=>x.dist-y.dist);
-    return {wild:wildLevel(b.pos),multi:inMulti(b.pos),risk,kept,keptValue,lost:incomplete?null:Math.max(0,risk-keptValue),unpriced,unobserved,incomplete,threats};
+    const carried=[];let unpriced=0,risk=0;
+    const scanCarried=list=>{if(!list)return;for(let i=0;i<list.length;i++){const it=list[i];if(!it||!(it.count>0)||!it.name)continue;const p=price(it);if(!p)unpriced++;const val=p?.value??0;risk+=val*it.count;carried.push({it,val});}};
+    if(gearKnown)scanCarried(b.equipment);if(packKnown)scanCarried(b.inventory);
+    const incomplete=!!unobserved||unpriced>0;
+    let kept=[];
+    if(!incomplete){
+      for(let i=0;i<carried.length;i++){const {it,val}=carried[i],take=Math.min(it.count,3);for(let k=0;k<take;k++)kept.push({...it,value:val});}
+      kept.sort((x,y)=>y.value-x.value);if(kept.length>3)kept=kept.slice(0,3);
+    }
+    const keptValue=incomplete?null:kept.reduce((n,i)=>n+i.value,0);
+    if(!pvpState._fleet||pvpState._botsRef!==S.bots){pvpState._botsRef=S.bots;pvpState._fleet=new Set((S.bots||[]).map(x=>x.name.toLowerCase()));}
+    const fleet=pvpState._fleet,bLow=b.name.toLowerCase(),blv=b.pos.level||0,bx=b.pos.x,bz=b.pos.z,threats=[];
+    const rosterRows=S.roster||[];
+    for(let i=0;i<rosterRows.length;i++){
+      const r=rosterRows[i];
+      if(r[3]!==blv)continue;
+      const dist=Math.max(Math.abs(r[1]-bx),Math.abs(r[2]-bz));
+      if(dist>30)continue;
+      const rName=String(r[0]),rLow=rName.toLowerCase();
+      if(rLow===bLow||fleet.has(rLow))continue;
+      const p={name:rName,pos:{x:r[1],z:r[2]},combat:r[4],dist,ours:false};
+      if(canAttack({pos:b.pos,combat:b.combat},p))threats.push(p);
+    }
+    threats.sort((x,y)=>x.dist-y.dist);
+    const result={wild:wildLevel(b.pos),multi:inMulti(b.pos),risk,kept,keptValue,lost:incomplete?null:Math.max(0,risk-keptValue),unpriced,unobserved,incomplete,threats};
+    if(memo&&b)memo.set(b,result);
+    return result;
   }
   // NPC aggression timer (RuneLite's NPC Aggression Timer, with the server's rule, Player.ts zonesAfk): a player who stays
   // in two 21 x 21 areas for 1,000 ticks is no longer hunted. A step out of both areas makes a new area at the player
@@ -1372,7 +1432,22 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
   function infoboxes(){
     const el=hud.querySelector('.game-infoboxes'),b=account();
     if(typeof aggroTrack==='function'){const now=Date.now();for(const x of S?.bots||[]){aggroTrack(x,now);regenTrack(x,now);}}
-    const set=html=>{if(el._h!==html){el._h=html;el.innerHTML=html;}};
+    // The session clock moves the markup at every render. When the boxes keep their pictures, each box takes its new
+    // attributes and text in place, so no <img> is made again; a change of pictures writes the boxes anew.
+    const set=html=>{
+      if(el._h===html)return;el._h=html;
+      if(typeof document==='undefined'||typeof el.replaceChildren!=='function'){el.innerHTML=html;return;}
+      const t=document.createElement('template');t.innerHTML=html;
+      const next=[...t.content.children],cur=[...el.children],pics=list=>list.map(x=>x.tagName+'|'+(x.querySelector('img')?.getAttribute('src')??'')+'|'+x.children.length).join(',');
+      if(pics(next)!==pics(cur)){el.replaceChildren(...next);return;}
+      for(let i=0;i<next.length;i++){
+        const a=cur[i],n=next[i];
+        for(const at of [...a.attributes])if(!n.hasAttribute(at.name))a.removeAttribute(at.name);
+        for(const at of [...n.attributes])if(a.getAttribute(at.name)!==at.value)a.setAttribute(at.name,at.value);
+        const was=[...a.children],now=[...n.children];
+        for(let k=0;k<now.length;k++){const x=was[k],y=now[k];if(x.tagName!=='IMG'&&x.outerHTML!==y.outerHTML)x.replaceWith(y);}
+      }
+    };
     const box=(img,text,title,name)=>`<button class="infobox" title="${E(title)}" ${name?'data-xp-focus="'+E(name)+'"':''}>${img?`<img src="${img}" alt="">`:''}<span>${E(text)}</span></button>`;
     const short=ms=>ms==null?'':ms<3600e3?Math.floor(ms/6e4)+'m':Math.floor(ms/3600e3)+'h'+String(Math.floor(ms%3600e3/6e4)).padStart(2,'0');
     const sessionInfo=bot=>{
@@ -1392,7 +1467,7 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
     // Food (RuneLite's supplies count): the food in the pack (item-stats.json: what heals) with its count; red at 2 or fewer.
     const foodBox=b=>{const f=typeof foodOf==='function'?foodOf(b):{total:0};if(!f.total)return '';const top=f.items[0],hp=f.items.reduce((n,i)=>n+(Number(String(itemStats[i.name]||'').match(/heals (\d+)/)?.[1])||0)*i.count,0);return `<button class="infobox${f.total<=2?' boost-down':''}" title="${E('Food: '+f.items.map(i=>i.name+' × '+i.count).join(', ')+(hp?' · heals '+hp+' hitpoints in all':''))}">${icon(top.name,24)}<span>${f.total}</span></button>`;};
     const ammoBox=b=>{const a=b.equipmentObserved===false?null:b.equipment?.find(e=>e.slot===13&&e.count>0);return a?`<button class="infobox ammo" title="${E(a.name)} × ${E(a.count)}">${icon(a,24)}<span>${a.count>=1e5?Math.floor(a.count/1e3)+'K':E(a.count)}</span></button>`:'';};
-    if(b){const sess=sessionInfo(b);set((sess?box(asset('rl-activity.png'),short(sess.ms),(sess.stale?'Session (stale snapshot): ':'Session: ')+dur(sess.ms)):'')+(b.goalSkill&&!(b.goalNow>=b.goalLevel)?box(asset('skill-'+skillFile(b.goalSkill)+'.png'),b.eta||String(b.goalNow??''),b.goalSkill+' '+(b.goalNow??'?')+' → '+b.goalLevel+(b.eta?' in '+b.eta:'')):'')+(b.death?box(asset('skill-hitpoints.png'),'died','Died '+age(b.death.at)+' ago: '+b.death.text+' · click for the recap').replace('class="infobox"','class="infobox boost-down" data-death="'+E(b.name)+'"'):'')+foodBox(b)+ammoBox(b)+nearBox(b)
+    if(b){const sess=sessionInfo(b);set((sess?box(asset('rl-activity.png'),short(sess.ms),(sess.stale?'Session (stale snapshot): ':'Session: ')+dur(sess.ms)):'')+(b.goalSkill&&!(b.goalNow>=b.goalLevel)?box(asset('skill-'+skillFile(b.goalSkill)+'.png'),b.eta||String(b.goalNow??''),b.goalSkill+' '+(b.goalNow??'?')+' → '+b.goalLevel+(b.eta?' in '+b.eta:'')):'')+(b.death?(window.atlasOperator()?box(asset('skill-hitpoints.png'),'died','Died '+age(b.death.at)+' ago: '+b.death.text+' · click for the recap').replace('class="infobox"','class="infobox boost-down" data-death="'+E(b.name)+'"'):box(asset('skill-hitpoints.png'),'died','Died '+age(b.death.at)+' ago').replace('class="infobox"','class="infobox boost-down"')):'')+foodBox(b)+ammoBox(b)+nearBox(b)
       // NPC aggression timer: the time left until the NPCs that spawn here stop hunting the account.
       +(()=>{if(typeof aggroText!=='function')return '';const a=aggroText(b,Date.now());return a?box(asset('skill-attack.png'),a.text,a.title).replace('class="infobox"','class="infobox'+(a.red?' boost-down':'')+'"'):'';})()
       // Item charges: teleport jewellery on its last charge, or used up (an amulet of glory with no charges has no number).
@@ -1403,9 +1478,9 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
       +(b.skills||[]).filter(s=>realSkill(s)&&s.name!=='Hitpoints'&&s.name!=='Prayer'&&s.currentLevel!=null&&s.currentLevel!==s.level).map(s=>box(asset('skill-'+skillFile(s.name)+'.png'),s.currentLevel+'/'+s.level,s.name+(s.currentLevel>s.level?' boosted':' drained')+': '+s.currentLevel+' / '+s.level+(typeof regenStatText==='function'?regenStatText(b,s,Date.now()):'')).replace('class="infobox"','class="infobox '+(s.currentLevel>s.level?'boost-up':'boost-down')+'"')).join(''));return;}
     set((typeof S!=='undefined'?S?.bots||[]:[]).filter(x=>x.fresh&&!x.practice&&!x.reserved).slice(0,12).map(x=>{const t=trainedSkill(x),ms=sessionInfo(x)?.ms??x.uptime;return box(asset(t?'skill-'+skillFile(t)+'.png':'rl-activity.png'),short(ms),safeName(x.name)+(t?' · '+t+(x.goalNow!=null&&t===x.goalSkill?' '+x.goalNow:''):'')+(x.phaseShort?' · '+String(x.phaseShort).slice(0,60):'')+' · '+dur(ms||0),x.name);}).join(''));
   }
-  // Board progress (the coordinator's scoreboard): what remains, the fleet's best live level per skill, quests and items.
+  // Board progress (the Brain scoreboard): what remains, the fleet's best live level per skill, quests and items.
   function progressPanel(){
-    const p=S.scoreboard;if(!p?.available)return window.atlasOperator()?'<div class="xp-box"><span class="xp-muted">The coordinator scoreboard is not available.</span></div>':'';
+    const p=S.scoreboard;if(!p?.available)return window.atlasOperator()?'<div class="xp-box"><span class="xp-muted">The fleet scoreboard is not available.</span></div>':'';
     const old=!p.at||Date.now()-p.at>15*60e3,frac=(a,b)=>a==null||b==null?'—':nf(a)+' / '+nf(b);
     return `<div class="xp-panel progress-panel"><div class="xp-box"><div class="xp-head"><span>Board progress</span><span class="${old?'side-late':'xp-gain'}">${p.at?'updated '+age(p.at)+' ago':'age unknown'}</span></div><div class="xp-stats"><span>Skill levels <b>${nf(p.skillLevels??0)}</b></span><span>99s <b>${p.skills99??'—'}</b></span><span>Quests live <b>${frac(p.quests.live,p.quests.total)}</b></span><span>Items held <b>${frac(p.items.held,p.items.total)}</b></span></div></div>`+
       `<div class="xp-box"><div class="xp-head"><span>Remaining</span><span class="xp-gain">${p.done?'done':p.remaining.length}</span></div><div class="progress-remaining">${p.remaining.map(r=>`<span>${E(r)}</span>`).join('')||'<span class="xp-muted">Nothing remains.</span>'}</div></div></div>`;
@@ -1417,15 +1492,18 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
   // which becomes the base when it is 24 hours old. A change under 1% shows nothing.
   const GE_TREND_KEY='atlas-ge-prices';
   function geTrend(rows,now=Date.now()){
-    let st;try{st=JSON.parse(localStorage.getItem(GE_TREND_KEY)||'null');}catch{st=null;}
-    const cur=Object.fromEntries((rows||[]).map(i=>[i.id,i.ask??i.vwap]).filter(([,v])=>Number.isFinite(v)&&v>0));
+    let raw=null,st=null;
+    try{raw=localStorage.getItem(GE_TREND_KEY);if(geTrend._cache&&raw===geTrend._cache.raw)st=geTrend._cache.st;else{st=JSON.parse(raw||'null');geTrend._cache={raw,st};}}catch{st=null;}
+    const cur={};let curCount=0;
+    for(const i of rows||[]){const v=i.ask??i.vwap;if(Number.isFinite(v)&&v>0){cur[i.id]=v;curCount++;}}
     // No usable price yet (the market not fetched): keep the history as it is, so the next full refresh starts it.
-    if(!Object.keys(cur).length){const base=st?.base&&now-st.base.at>=72_000_000?st.base:null;return {at:base?.at??null,change:new Map()};}
-    if(!st||!st.next){st={base:null,next:{at:now,p:cur}};}
-    else if(now-st.next.at>=86_400_000){st={base:st.next,next:{at:now,p:cur}};}
-    try{localStorage.setItem(GE_TREND_KEY,JSON.stringify(st));}catch{/* private window */}
+    if(!curCount){const base=st?.base&&now-st.base.at>=72_000_000?st.base:null;return {at:base?.at??null,change:new Map()};}
+    let changed=false;
+    if(!st||!st.next){st={base:null,next:{at:now,p:cur}};changed=true;}
+    else if(now-st.next.at>=86_400_000){st={base:st.next,next:{at:now,p:cur}};changed=true;}
+    if(changed){try{const nextRaw=JSON.stringify(st);geTrend._cache={raw:nextRaw,st};localStorage.setItem(GE_TREND_KEY,nextRaw);}catch{/* private window */}}
     const base=st.base&&now-st.base.at>=72_000_000?st.base:null,out=new Map();
-    if(base)for(const [id,v] of Object.entries(cur)){const b=base.p[id];if(b>0){const pct=Math.round((v-b)/b*100);if(Math.abs(pct)>=1)out.set(String(id),pct);}}
+    if(base)for(const id in cur){const b=base.p[id];if(b>0){const pct=Math.round((cur[id]-b)/b*100);if(Math.abs(pct)>=1)out.set(String(id),pct);}}
     return {at:base?.at??null,change:out};
   }
   let geQuery='',geOpen=null,geOpenName='';
@@ -1438,7 +1516,7 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
   let geSort='stock';
   function geProfit(i,mode){
     if(mode==='flip'){if(i.ask==null||i.bid==null||i.vwap==null)return null;const sell=Math.floor(Math.min(i.ask-1,i.vwap)),buy=i.bid+1;return sell-Math.floor(sell/20)-buy;}
-    if(mode==='alch'){const h=typeof alchOf==='function'?alchOf(i):null,nat=(S?.economy?.supplies||[]).find(x=>x.name==='Nature rune'),rune=nat?.ask??(typeof price==='function'?price('Nature rune')?.value:null);if(!h||i.ask==null||rune==null)return null;return Math.round(h-i.ask-rune);}
+    if(mode==='alch'){const h=typeof alchOf==='function'?alchOf(i):null,rune=geProfit._nr!==undefined?geProfit._nr:((S?.economy?.supplies||[]).find(x=>x.name==='Nature rune')?.ask??(typeof price==='function'?price('Nature rune')?.value:null));if(!h||i.ask==null||rune==null)return null;return Math.round(h-i.ask-rune);}
     return null;}
   function gePanel(){
     const [head,rows]=geResults();return `<div class="ge-panel"><input id="ge-search" class="rl-search" placeholder="Find an item…" value="${E(geQuery)}" aria-label="Search items"><div class="ge-results"><div class="ge-head">${head}</div><div class="ge-rows">${rows}</div></div></div>`;
@@ -1475,19 +1553,31 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
   // The head (counts and the price age) and the rows are written apart: a new age does not rebuild the rows.
   function geResults(){
     if(!S)return ['<p class="xp-muted" role="status">Waiting for market data…</p>',''];
-    // The game names every unidentified herb "Herb"; the item id says which one it is (obj.pack unidentified_*).
-    const HERBS={199:'guam',201:'marrentill',203:'tarromin',205:'harralander',207:'ranarr',209:'irit',211:'avantoe',213:'kwuarm',215:'cadantine',217:'dwarf weed',219:'torstol',2485:'lantadyme',3049:'toadflax',3051:'snapdragon'},geName=i=>i.name==='Herb'&&HERBS[i.id]?'Herb ('+HERBS[i.id]+')':i.name;
+    // The game names every unidentified herb "Herb", every hide "Dragonhide", every leather "Dragon leather" and every
+    // unfinished potion "Unfinished potion"; the item id says which one it is (obj.pack unidentified_*, dragonhide_*,
+    // dragon_leather*, *vial).
+    const HERBS={199:'guam',201:'marrentill',203:'tarromin',205:'harralander',207:'ranarr',209:'irit',211:'avantoe',213:'kwuarm',215:'cadantine',217:'dwarf weed',219:'torstol',2485:'lantadyme',3049:'toadflax',3051:'snapdragon'};
+    const SHARED={Dragonhide:{1753:'Green dragonhide',1751:'Blue dragonhide',1749:'Red dragonhide',1747:'Black dragonhide'},'Dragon leather':{1745:'Green dragon leather',2505:'Blue dragon leather',2507:'Red dragon leather',2509:'Black dragon leather'},'Unfinished potion':{91:'Guam potion (unf)',93:'Marrentill potion (unf)',95:'Tarromin potion (unf)',97:'Harralander potion (unf)',99:'Ranarr potion (unf)',101:'Irit potion (unf)',103:'Avantoe potion (unf)',105:'Kwuarm potion (unf)',107:'Cadantine potion (unf)',109:'Dwarf weed potion (unf)',111:'Torstol potion (unf)',2483:'Lantadyme potion (unf)',3002:'Toadflax potion (unf)',3004:'Snapdragon potion (unf)'}};
+    const geName=i=>i.name==='Herb'&&HERBS[i.id]?'Herb ('+HERBS[i.id]+')':SHARED[i.name]?.[i.id]||i.name;
+    const supplies=S?.economy?.supplies||[];
     const offered=i=>i.ask!=null||i.bid!=null,owner=window.atlasOperator(),held=new Map(),nameOnly=new Map(),invalidNames=new Set();
     if(owner)for(const b of S.bots)if(!b.practice&&!b.reserved&&Array.isArray(b.bank))for(const it of b.bank){const {has,id,name}=priceIdentity(it);if(has&&id===null){invalidNames.add(name);continue;}const target=id!==null?held:nameOnly,key=id!==null?id:name;target.set(key,(target.get(key)||0)+(it.count||0));}
-    const heldCount=i=>{const name=priceIdentity(i).name,legacy=nameOnly.get(name)||0,ambiguous=legacy&&(S?.economy?.supplies||[]).filter(x=>priceIdentity(x).name===name).length>1,known=(held.get(i.id)||0)+(ambiguous?0:legacy);return invalidNames.has(name)||ambiguous?(known?nf(known)+' + ?':'?'):nf(known);};
+    const supplyNameCounts=owner&&nameOnly.size?new Map():null;
+    if(supplyNameCounts)for(let si=0;si<supplies.length;si++){const nm=priceIdentity(supplies[si]).name;supplyNameCounts.set(nm,(supplyNameCounts.get(nm)||0)+1);}
+    const heldCount=i=>{const name=priceIdentity(i).name,legacy=nameOnly.get(name)||0,ambiguous=legacy&&(supplyNameCounts.get(name)||0)>1,known=(held.get(i.id)||0)+(ambiguous?0:legacy);return invalidNames.has(name)||ambiguous?(known?nf(known)+' + ?':'?'):nf(known);};
     const query=geQuery.trim().toLowerCase();
-    const all=(S?.economy?.supplies||[]).filter(i=>i.name&&geName(i).toLowerCase().includes(query)),hidden=all.filter(i=>!offered(i)).length;
-    const gs=typeof geSort==='string'?geSort:'stock',profit=gs==='stock'?null:new Map(all.map(i=>[i,geProfit(i,gs)]));
+    const all=supplies.filter(i=>i.name&&(!query||geName(i).toLowerCase().includes(query))),hidden=all.filter(i=>!offered(i)).length;
+    const gs=typeof geSort==='string'?geSort:'stock';
+    let profit=null;
+    if(gs!=='stock'){
+      geProfit._nr=gs==='alch'?(supplies.find(x=>x.name==='Nature rune')?.ask??(typeof price==='function'?price('Nature rune')?.value:null)):undefined;
+      try{profit=new Map(all.map(i=>[i,geProfit(i,gs)]));}finally{geProfit._nr=undefined;}
+    }
     const rows=profit?all.filter(i=>profit.get(i)>0).sort((a,b)=>profit.get(b)-profit.get(a)):all.filter(i=>geAll||offered(i)).sort((a,b)=>Number(b.ask!=null||b.bid!=null)-Number(a.ask!=null||a.bid!=null)||(b.stock||0)-(a.stock||0)||a.name.localeCompare(b.name));
     const shown=rows.slice(0,geLimit);
     // One header names the columns, so a row holds numbers only. A long number is cut short; the row's tooltip has it whole.
     const trend=typeof geTrend==='function'?geTrend(S?.economy?.supplies||[]):{at:null,change:new Map()},arrow=i=>{const p=trend.change.get(String(i.id));return p==null?'':'<small class="'+(p>0?'ge-up':'ge-down')+'" title="'+(p>0?'+':'')+p+'% since '+age(trend.at)+' ago">'+(p>0?'▲':'▼')+Math.abs(p)+'%</small>';};
-    const exact=v=>v==null?'—':nf(Math.round(v))+' gp',short=v=>v==null?'—':v>=1e6?+(v/1e6).toFixed(2)+'M':v>=1e5?Math.round(v/1e3)+'k':nf(Math.round(v));
+    const exact=v=>v==null?'—':nf(Math.round(v))+' gp',short=v=>v==null?'—':v>=999_500?+(v/1e6).toFixed(2)+'M':v>=1e5?Math.round(v/1e3)+'k':nf(Math.round(v));
     const noun=owner?'route supplies':'items',scope=profit?' (profitable)':hidden?(geAll?` (${rows.length-hidden} active, ${hidden} with no offer)`:' (active offers)'):'';
     return [`<div class="xp-meta"><span>Showing ${shown.length} of ${rows.length} ${noun}${scope}</span><span>prices ${S.economy?.pricesAt?age(S.economy.pricesAt)+' old':'unknown'}</span></div><div class="ge-sort" role="group" aria-label="Sort">${[['stock','Stock','Most stock first'],['flip','Flip','Buy at the bid + 1, sell at the ask - 1 but no higher than the 7-day average, less the 5% tax'],['alch','Alch','Buy at the ask, cast high alchemy with one nature rune']].map(([id,label,tip])=>`<button class="xp-reset${gs===id?' on':''}" data-ge-sort="${id}" title="${tip}" aria-pressed="${gs===id}">${label}</button>`).join('')}</div>${!profit&&hidden?`<button class="game-control" data-ge-all>${geAll?'Hide':'Show'} ${hidden} with no offer${!geAll?' ('+all.length+' total)':''}</button>`:''}${rows.length?`<div class="ge-row ge-cols${owner?' ge-owner':''}"><span></span><span>Item</span><span title="The price to buy one, in gp">Buy</span><span title="The price to sell one, in gp">Sell</span><span${profit?' title="The profit of one, in gp"':''}>${profit?(gs==='flip'?'Flip':'Alch')+' +':'Stock'}</span>${owner?'<span title="Held in our banks">Ours</span>':''}</div>`:''}`,
       shown.map(i=>`<div class="ge-row${owner?' ge-owner':''}${geOpen===String(i.id)?' ge-open':''}" data-ge-src="${E(i.id)}" data-ge-name="${E(geName(i))}" role="button" tabindex="0" aria-expanded="${geOpen===String(i.id)}" aria-controls="ge-sources-${E(i.id)}" title="${E(geName(i))}: buy ${exact(i.ask)}, sell ${exact(i.bid)}, stock ${nf(i.stock||0)}, average ${exact(i.vwap)}, shop ${exact(i.base)}${profit?(gs==='flip'?', flip ':', alch ')+'+'+exact(profit.get(i))+' each':''}"><span class="ge-icon">${icon(i,24)}</span><span class="ge-name">${E(geName(i))}${arrow(i)}</span><b>${short(i.ask)}</b><b>${short(i.bid)}</b><span${profit?' class="ge-up"':''}>${profit?'+'+short(profit.get(i)):short(i.stock||0)}</span>${owner?`<span class="ge-ours">${heldCount(i)}</span>`:''}</div>`+(geOpen===String(i.id)?geSources(String(i.id)):'')).join('')+(shown.length<rows.length?'<button class="game-control" data-ge-more>Show more · '+nf(rows.length-shown.length)+' remaining</button>':'')+(rows.length?'':'<p class="xp-muted">'+(profit?'No item gives a '+(gs==='flip'?'flip':'high alch')+' profit at the prices now.':'No item matches.')+'</p>')];
@@ -1498,7 +1588,8 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
     const rows=S.prs||[];if(!rows.length)return '<div class="xp-panel"><div class="xp-box"><span class="xp-muted">No pull requests are published.</span></div></div>';
     const groups=new Map();for(const r of rows){const k=AGENT_OF(r.branch);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(r);}
     const chipFor=r=>r.state==='MERGED'?'<span class="pr-chip merged">merged</span>':r.draft?'<span class="pr-chip draft">draft</span>':'<span class="pr-chip open">open</span>';
-    return '<div class="xp-panel">'+[...groups].map(([agent,list])=>`<div class="xp-box"><div class="xp-head"><span>${E(agent)}</span><span class="xp-gain">${list.filter(r=>r.state==='OPEN').length} open</span></div>${list.sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||''))).slice(0,12).map(r=>`<a class="pr-row" href="${E(r.url)}" target="_blank" rel="noopener"><span class="pr-num">#${r.number}</span><span class="pr-title">${E(r.title)}</span>${chipFor(r)}<span class="pr-age">${r.updatedAt?age(Date.parse(r.updatedAt))+' ago':''}</span></a>`).join('')}</div>`).join('')+'</div>';
+    const safeUrl=u=>{const s=String(u??'').trim();return /^https?:\/\//i.test(s)?s:null;};
+    return '<div class="xp-panel">'+[...groups].map(([agent,list])=>`<div class="xp-box"><div class="xp-head"><span>${E(agent)}</span><span class="xp-gain">${list.filter(r=>r.state==='OPEN').length} open</span></div>${list.sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||''))).slice(0,12).map(r=>{const url=safeUrl(r.url),inner=`<span class="pr-num">#${E(r.number)}</span><span class="pr-title">${E(r.title)}</span>${chipFor(r)}<span class="pr-age">${r.updatedAt?age(Date.parse(r.updatedAt))+' ago':''}</span>`;return url?`<a class="pr-row" href="${E(url)}" target="_blank" rel="noopener">${inner}</a>`:`<span class="pr-row">${inner}</span>`;}).join('')}</div>`).join('')+'</div>';
   }
   // Gear & Upgrade Advisor: rev-289 equipment bonuses, weapon speed, special cost, and unlocked gear/tool tiers.
   let gearCatalogData=null;
@@ -1678,34 +1769,101 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
     const gearKnown=Array.isArray(b.equipment)&&b.equipmentObserved!==false;
     const packKnown=Array.isArray(b.inventory);
     const bankKnown=allowBank&&Array.isArray(b.bank);
+    let catById=null;
+    if(Array.isArray(gearCatalogData)){
+      const len=gearCatalogData.length;
+      if(!gearAdvisorFor._cat||gearAdvisorFor._catRef!==gearCatalogData||gearAdvisorFor._catLen!==len){
+        const map=new Map();
+        for(let i=0;i<len;i++){const g=gearCatalogData[i];if(g&&!map.has(g.id))map.set(g.id,g);}
+        gearAdvisorFor._catRef=gearCatalogData;gearAdvisorFor._catLen=len;gearAdvisorFor._cat=map;
+      }
+      catById=gearAdvisorFor._cat;
+    }
+    const skillLevels=new Map();
+    if(Array.isArray(b.skills)){
+      for(let i=0;i<b.skills.length;i++){
+        const s=b.skills[i],low=String(s?.name||'').toLowerCase();
+        if(!low||skillLevels.has(low))continue;
+        skillLevels.set(low,Number.isFinite(s.level)?s.level:Number.isFinite(s.currentLevel)?s.currentLevel:null);
+      }
+    }
+    const hasQuests=Array.isArray(b.quests),questStates=hasQuests?new Map():null;
+    if(hasQuests){
+      for(let i=0;i<b.quests.length;i++){
+        const q=b.quests[i],low=String(q?.name||'').toLowerCase();
+        if(!low||questStates.has(low))continue;
+        questStates.set(low,q.state==='complete'||q.state==='completed'?true:(q.state==='not started'||q.state==='started'?false:null));
+      }
+    }
+    const indexItems=list=>{
+      const ids=new Set(),names=new Set();
+      for(let i=0;i<list.length;i++){
+        const item=list[i];if(!item)continue;
+        const id=Number.isSafeInteger(item.baseId)?item.baseId:Number.isSafeInteger(item.id)?item.id:null;
+        if(id!==null)ids.add(id);
+        else names.add(String(item.name||'').toLowerCase());
+      }
+      return {ids,names};
+    };
+    const equipIdx=gearKnown?indexItems(b.equipment):null;
+    const packIdx=packKnown?indexItems(b.inventory):null;
+    const bankIdx=bankKnown?indexItems(b.bank):null;
+    const hasTier=(idx,tier)=>{
+      if(!idx)return false;
+      if(idx.ids.has(tier.id))return true;
+      if(tier.also)for(let a=0;a<tier.also.length;a++)if(idx.ids.has(tier.also[a]))return true;
+      if(!idx.names.size)return false;
+      if(!tier._bare)tier._bare=String(tier.name||'').replace(/\s+\((?:Green|Blue|Red|Black)\)$/i,'').toLowerCase();
+      return idx.names.has(tier._bare);
+    };
+    const evalReq=(tier,isTool)=>{
+      const cat=catById?catById.get(tier.id)||null:null;
+      const reqSkills=mergedTierSkills(tier,cat,isTool);
+      const reqQuest=cat?.requires?.quest||tier.quest||null;
+      const unmet=[];let unknown=false;
+      for(const [sk,req] of Object.entries(reqSkills)){
+        const lv=skillLevels.get(sk.toLowerCase())??null;
+        if(lv==null)unknown=true;
+        else if(lv<req)unmet.push(sk+' '+req);
+      }
+      if(reqQuest){
+        const qState=questStates?questStates.get(reqQuest.toLowerCase())??null:null;
+        if(qState===false)unmet.push(reqQuest);
+        else if(qState===null)unknown=true;
+      }
+      return {ok:!unmet.length&&!unknown,unknown:!unmet.length&&unknown,unmet,quest:reqQuest,skills:reqSkills};
+    };
     const rows=GEAR_LADDERS.map(ladder=>{
-      const isTool=!!ladder.tool;
+      const isTool=!!ladder.tool,reqs=new Array(ladder.items.length);
       let bestWorn=-1,bestHeld=-1,bestHeldPlace=null,bestUnlocked=-1,nextLocked=-1;
       for(let i=0;i<ladder.items.length;i++){
-        const tier=ladder.items[i],req=tierRequirements(b,tier,isTool);
-        if(gearKnown&&b.equipment.some(e=>matchesTier(e,tier)))bestWorn=i;
-        if(packKnown&&b.inventory.some(e=>matchesTier(e,tier))){bestHeld=i;bestHeldPlace='pack';}
-        else if(bankKnown&&b.bank.some(e=>matchesTier(e,tier))&&i>bestHeld){bestHeld=i;bestHeldPlace='bank';}
+        const tier=ladder.items[i],req=evalReq(tier,isTool);
+        reqs[i]=req;
+        if(equipIdx&&hasTier(equipIdx,tier))bestWorn=i;
+        if(packIdx&&hasTier(packIdx,tier)){bestHeld=i;bestHeldPlace='pack';}
+        else if(bankIdx&&hasTier(bankIdx,tier)&&i>bestHeld){bestHeld=i;bestHeldPlace='bank';}
         if(req.ok)bestUnlocked=i;
-        else if(nextLocked<0&&i>(Math.max(bestWorn,bestUnlocked)))nextLocked=i;
       }
       const currentIdx=Math.max(bestWorn,isTool?bestHeld:-1);
+      // The next locked tier lies above what the account wears or holds and above every unlocked tier; a tier below a
+      // worn Dragon chainbody is no target, whatever the loop had seen when it reached that tier.
+      nextLocked=reqs.findIndex((r,i)=>i>Math.max(currentIdx,bestUnlocked)&&!r.ok);
       const current=currentIdx>=0?ladder.items[currentIdx]:null;
       const currentPlace=bestWorn>=0&&(bestWorn>=bestHeld||!isTool)?'worn':bestHeld>=0?bestHeldPlace:null;
       let targetIdx=-1,status='bis',reason='';
-      if(bestHeld>currentIdx&&tierRequirements(b,ladder.items[bestHeld],isTool).ok){
+      if(bestHeld>currentIdx&&reqs[bestHeld].ok){
         targetIdx=bestHeld;status='owned';reason='Held in '+bestHeldPlace;
       }else if(bestUnlocked>currentIdx){
         targetIdx=bestUnlocked;status='ready';
         if(bestHeld===bestUnlocked)reason='Held in '+bestHeldPlace;
         else{
-          const req=tierRequirements(b,ladder.items[bestUnlocked],isTool);
+          const req=reqs[bestUnlocked];
           const skillTxt=Object.entries(req.skills||{}).map(([s,n])=>s+' '+n).join(', ');
           reason=skillTxt?(req.quest?skillTxt+' · '+req.quest:skillTxt):(req.quest||'Unlocked');
         }
       }else if(nextLocked>=0){
         targetIdx=nextLocked;status='locked';
-        const req=tierRequirements(b,ladder.items[nextLocked],isTool);
+        const req=reqs[nextLocked];
         reason=req.unmet.length?'Needs '+req.unmet.join(', '):'Needs quest/level check';
       }else{
         targetIdx=ladder.items.length-1;status=currentIdx===ladder.items.length-1?'bis':'locked';
@@ -1730,8 +1888,8 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
     const str=curLevel(b,'Strength'),rng=curLevel(b,'Ranged'),ranged=(equipmentValue(itemBonusData,weapon)?.[4]||0)>0;
     const hits=[];
     if(t){
-      if(Number.isFinite(str)&&!ranged)hits.push('Melee '+maxHit(str,t[10],0)+'–'+maxHit(str,t[10],3));
-      if(ranged&&Number.isFinite(rng))hits.push('Ranged '+maxHit(rng,t[11],0)+'–'+maxHit(rng,t[11],3));
+      if(Number.isFinite(str)&&!ranged)hits.push('Melee '+hitSpan(str,t[10]));
+      if(ranged&&Number.isFinite(rng))hits.push('Ranged '+hitSpan(rng,t[11]));
       const sp=bestSpell(b);if(sp)hits.push(sp.name+' '+sp.max+(sp.charge?' (30)':''));
     }
     const specCost=weapon?(/\bdragon dagger\b/i.test(weapon.name)?25:/\bmagic (shortbow|longbow)\b/i.test(weapon.name)?35:/\bdragon (longsword|mace|spear)\b/i.test(weapon.name)?25:/\bdragon halberd\b/i.test(weapon.name)?30:/\brune claws\b/i.test(weapon.name)?25:/\brune thrownaxe\b/i.test(weapon.name)?10:/\b(dragon battleaxe|excalibur)\b/i.test(weapon.name)?100:null):null;
@@ -1892,7 +2050,7 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
   function orbSprite(id){
     let a=orbArt[id];if(a)return a;a=orbArt[id]={full:null,empty:null,wait:new Set()};
     const img=new Image();img.onload=()=>{
-      const N=34,sheet=()=>{const c=document.createElement('canvas');c.width=c.height=N;return c;},full=sheet(),empty=sheet(),fg=full.getContext('2d');fg.drawImage(img,0,0);
+      const N=34,sheet=()=>{const c=document.createElement('canvas');c.width=c.height=N;return c;},full=sheet(),empty=sheet(),fg=full.getContext('2d',{willReadFrequently:true});fg.drawImage(img,0,0);
       const d=fg.getImageData(0,0,N,N),p=d.data,ring=new Set([STONE.edge,STONE.light,STONE.mid].map(h=>parseInt(h.slice(1),16))),rgb=i=>p[i*4]<<16|p[i*4+1]<<8|p[i*4+2];
       const ball=i=>p[i*4+3]>0&&!ring.has(rgb(i))&&Math.hypot(i%N-16.5,(i/N|0)-16.5)<14.5,outline=i=>Math.max(p[i*4],p[i*4+1],p[i*4+2])<3;
       const open=new Uint8Array(N*N),todo=[];for(let i=0;i<N*N;i++)if(ball(i)&&[i-1,i+1,i-N,i+N].some(j=>!ball(j)))todo.push(i);
@@ -1925,7 +2083,7 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
   // from the hole edges reaches before it meets the outline (luma under 40), with the outline round it; the wall
   // outside that goes clear. The compass gets the stone ring of the orbs, because the wall held its socket.
   {
-    const box=hud.querySelector('.game-minimap'),c=box.querySelector('canvas.minimap-frame'),g=c.getContext('2d'),W=249,H=168,N=W*H,art=['back.png','mapback.png'].map(n=>{const i=new Image();i.src=asset(n);return i;});
+    const box=hud.querySelector('.game-minimap'),c=box.querySelector('canvas.minimap-frame'),g=c.getContext('2d',{willReadFrequently:true}),W=249,H=168,N=W*H,art=['back.png','mapback.png'].map(n=>{const i=new Image();i.src=asset(n);return i;});
     const paint=()=>{if(!art.every(i=>i.complete&&i.naturalWidth))return;g.clearRect(0,0,W,H);g.drawImage(art[0],516,0,W,H,0,0,W,H);g.drawImage(art[1],34,4);
       const d=g.getImageData(0,0,W,H),p=d.data,hole=new Uint8Array(N),dark=new Uint8Array(N);
       for(let i=0;i<N;i++){const r=p[i*4],gr=p[i*4+1],b=p[i*4+2];if(r===255&&!gr&&b===255)hole[i]=1;else if(Math.floor((r*30+gr*59+b*11)/100)<40)dark[i]=1;}
@@ -1969,16 +2127,17 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
     if(typeof MAPI!=='undefined'&&MAPI){const ppt=window.atlasMapPx||1/m.scale,span=2*R/PX*ppt,sx=(cx-m.x0+0.5)*ppt-span/2,sy=(m.z0+m.h*m.scale-cz-0.5)*ppt-span/2;g.imageSmoothingEnabled=!p||!!window.atlasMapPx;g.drawImage(MAPI,sx,sy,span,span,-R,-R,2*R,2*R);}
     if(p&&window.atlasSquare){const half=R/PX;g.imageSmoothingEnabled=PX<4;for(let mx=Math.floor((cx-half)/64);mx<=Math.floor((cx+half)/64);mx++)for(let mz=Math.floor((cz-half)/64);mz<=Math.floor((cz+half)/64);mz++){const img=window.atlasSquare(mx,mz);if(img)g.drawImage(img,(mx*64-cx-0.5)*PX,-(mz*64+64-cz-0.5)*PX,64*PX,64*PX);}}
     g.restore();
-    if(!D.rival||D.at!==S.snapshotAt){D.at=S.snapshotAt;D.rival=new Set((S.rivals||[]).flatMap(r=>(r.rows||[]).filter(x=>!x.fleet).map(x=>String(x.name).toLowerCase())));D.farm=new Set((S.farms||[]).flatMap(f=>(f.names||[]).map(n=>String(n).toLowerCase())));}
+    if(!D.rival||D.rivalsRef!==S.rivals||D.farmsRef!==S.farms){D.rivalsRef=S.rivals;D.farmsRef=S.farms;D.rival=new Set((S.rivals||[]).flatMap(r=>(r.rows||[]).filter(x=>!x.fleet).map(x=>String(x.name).toLowerCase())));D.farm=new Set((S.farms||[]).flatMap(f=>(f.names||[]).map(n=>String(n).toLowerCase())));}
     const hits=D.hits=[],dot=(qx,qz,col,shade,name,s)=>{const dx=(qx-cx)*PX,dy=(cz-qz)*PX,x=Math.round(OX+dx*cos-dy*sin),y=Math.round(OY+dx*sin+dy*cos);if(x<-2||y<-3||x>W+2||y>H+2)return;hits.push([x,y,name]);
       // On the map of the whole world a dot is a square of 2 pixels, or 3 for a fleet bot, so that a crowd stays readable.
       if(!p){const x0=x-(s>>1),y0=y-(s>>1);g.fillStyle='#000';g.fillRect(x0,y0,s+1,s+1);g.fillStyle=col;g.fillRect(x0,y0,s,s);return;}
       g.fillStyle='#000';g.fillRect(x-2,y+1,4,1);g.fillRect(x-1,y+2,2,1);g.fillStyle=col;g.fillRect(x-1,y-2,2,4);g.fillRect(x-2,y-1,4,2);g.fillStyle=shade;g.fillRect(x+1,y-1,1,2);g.fillRect(x-1,y+1,2,1);};
     // Busy areas: each 8 by 8 tile square with 5 or more players on the shown floor, shaded red (darker for more players).
-    if(typeof hl!=='undefined'&&hl.busy){const cell=new Map();for(const r of markers.roster){if((r[3]||0)!==floor||(r[2]>6400)!==(cz>6400))continue;const k=Math.floor(r[1]/8)+','+Math.floor(r[2]/8);cell.set(k,(cell.get(k)||0)+1);}
+    if(typeof hl!=='undefined'&&hl.busy){const cell=new Map();for(let i=0;i<markers.roster.length;i++){const r=markers.roster[i];if((r[3]||0)!==floor||(r[2]>6400)!==(cz>6400))continue;const k=((r[1]>>3)<<12)|(r[2]>>3);cell.set(k,(cell.get(k)||0)+1);}
       const corner=(qx,qz)=>{const dx=(qx-cx-0.5)*PX,dy=(cz-qz+0.5)*PX;return [OX+dx*cos-dy*sin,OY+dx*sin+dy*cos];};
-      for(const [k,n] of cell){if(n<5)continue;const [gx,gz]=k.split(',').map(Number),x0=gx*8,z0=gz*8,pts=[corner(x0,z0),corner(x0+8,z0),corner(x0+8,z0+8),corner(x0,z0+8)];g.fillStyle='rgba(255,40,0,'+Math.min(0.5,0.12+n*0.02)+')';g.beginPath();pts.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.closePath();g.fill();const c=corner(x0+4,z0+4);hits.push([Math.round(c[0]),Math.round(c[1]),n+' players here']);}}
-    const fleetNames=new Set(markers.bots.map(o=>o.name.toLowerCase()));// In the Wilderness, a player who can attack the watched account now (PvP Tools) is a red dot.
+      for(const [k,n] of cell){if(n<5)continue;const gx=k>>12,gz=k&4095,x0=gx*8,z0=gz*8,pts=[corner(x0,z0),corner(x0+8,z0),corner(x0+8,z0+8),corner(x0,z0+8)];g.fillStyle='rgba(255,40,0,'+Math.min(0.5,0.12+n*0.02)+')';g.beginPath();pts.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.closePath();g.fill();const c=corner(x0+4,z0+4);hits.push([Math.round(c[0]),Math.round(c[1]),n+' players here']);}}
+    if(!D.fleetSet||D.fleetRef!==markers.bots){D.fleetRef=markers.bots;D.fleetSet=new Set(markers.bots.map(o=>o.name.toLowerCase()));}
+    const fleetNames=D.fleetSet;// In the Wilderness, a player who can attack the watched account now (PvP Tools) is a red dot.
     const attackers=new Set(((b&&b.inWorld&&b.pos&&wildLevel(b.pos)?pvpState(b)?.threats:null)||[]).map(t=>String(t.name).toLowerCase()));
     for(const [n,qx,qz,l] of markers.roster){if((l||0)!==floor)continue;const low=String(n).toLowerCase();if(fleetNames.has(low))continue;if(attackers.has(low))dot(qx,qz,'#ff2020','#b00000',n,2);else if(D.rival.has(low))dot(qx,qz,'#19b3ff','#0f84c4',n,2);else if(D.farm.has(low))dot(qx,qz,'#9a9a9a','#757575',n,2);else dot(qx,qz,'#fff','#d2d2d2',n,2);}
     for(const o of markers.bots){const q=o.live||o.pos;if(!q||(q.level||0)!==floor||(q.z>6400)!==(cz>6400)||o===b)continue;const[cl]=st(o);if(cl==='on')dot(q.x,q.z,'#2bff2b','#1fc21f',o.name,3);else dot(q.x,q.z,'#3d8a33','#2c6625',o.name,3);}
@@ -2044,8 +2203,11 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
   const followLookups=new Map();
   function followLookup(name){
     const key=name.toLowerCase(),hit=followLookups.get(key),now=Date.now();
+    if(hit){followLookups.delete(key);followLookups.set(key,hit);}
     if(hit&&(hit.pending||now-hit.at<60000))return hit.data;
-    const entry={at:now,pending:true,data:hit?.data??null};followLookups.set(key,entry);
+    const entry={at:now,pending:true,data:hit?.data??null};
+    while(followLookups.size>=64)followLookups.delete(followLookups.keys().next().value);
+    followLookups.set(key,entry);
     fetch('/api/player?name='+encodeURIComponent(name)).then(r=>r.ok?r.json():null).then(j=>{if(j&&!j.error)entry.data=j;}).catch(()=>{}).finally(()=>{entry.pending=false;entry.at=Date.now();if(window.atlasFollowOther===name)overlay();});
     return entry.data;
   }
@@ -2099,7 +2261,7 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
   hud.addEventListener('mouseout',e=>{if(e.target.closest('[data-skill]')&&!e.relatedTarget?.closest?.('[data-skill]'))hud.querySelector('.game-tip').hidden=true;});
   let welcomed=false;
   function chatFeed(){
-    const owner=window.atlasOperator(),rows=[...(S.events||[]).filter(e=>!e.practice).map(e=>({at:e.at,name:e.name,text:e.full||e.text,kind:'Game'})),...(S.results||[]).filter(r=>!r.practice&&(owner||!window.atlasHousekeeping(r.text))).map(r=>({at:r.at,name:r.name,text:(r.ok?'finished: ':'stopped: ')+(owner?String(r.text):window.atlasJobName(r.text)).slice(0,120),kind:r.ok||!owner?'Game':'Private'}))]
+    const owner=window.atlasOperator(),rows=[...(S.events||[]).filter(e=>!e.practice).map(e=>({at:e.at,name:e.name,text:e.full||e.text,kind:'Game'})),...(S.results||[]).filter(r=>!r.practice&&(owner||!window.atlasHousekeeping(r.text))).map(r=>{const job=(owner?String(r.text??''):window.atlasJobName(r.text)).slice(0,120).trim();return {at:r.at,name:r.name,text:(r.ok?'finished':'stopped')+(job?': '+job:''),kind:r.ok||!owner?'Game':'Private'};})]
       .sort((a,b)=>a.at-b.at).slice(-60);
     const items=[];
     for(const r of rows){const key=r.kind+'|'+r.at+'|'+r.name+'|'+r.text;if(seen.has(key))continue;seen.add(key);if(seen.size>800)seen.delete(seen.values().next().value);items.push({kind:r.kind,name:safeName(r.name),text:r.text,at:toBrowserAt(r.at)});}
@@ -2153,26 +2315,29 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
   // Session summary on a logout line: while an account is in the world, its XP when this page first saw it in the world
   // (sessionXp) and its last uptime and loot (sessionLast). A logout line adds the session length, the skill with the
   // most XP gained and the top loot item with its GE value. A session that began before the page opened counts from
-  // the page's first sight of it.
-  const sessionXp=new Map(),sessionLast=new Map();
+  // the page's first sight of it. A login the page saw (sessionIn) gives the session length. Otherwise the length runs
+  // from the worker's start to the logout: the published uptime stops at the file's time, up to 10 minutes old.
+  const sessionXp=new Map(),sessionLast=new Map(),sessionIn=new Map();
   function trackSession(b){
     if(!b.inWorld)return;
     const xp=Object.fromEntries((b.skills||[]).filter(k=>k&&k.name!=='Overall'&&Number.isFinite(k.xp)).map(k=>[k.name,k.xp]));
     if(!sessionXp.has(b.name))sessionXp.set(b.name,xp);
-    sessionLast.set(b.name,{xp,uptime:b.uptime,loot:b.flow?.loot||[]});
+    sessionLast.set(b.name,{xp,uptime:b.uptime,started:b.started,loot:b.flow?.loot||[]});
   }
   function sessionText(name){
-    const start=sessionXp.get(name),last=sessionLast.get(name);sessionXp.delete(name);sessionLast.delete(name);
+    const start=sessionXp.get(name),last=sessionLast.get(name),inAt=sessionIn.get(name);sessionXp.delete(name);sessionLast.delete(name);sessionIn.delete(name);
     if(!start||!last)return '';
+    const run=Number.isFinite(last.started)&&last.started>0?Date.now()-toBrowserAt(last.started):null;
+    const length=Number.isFinite(inAt)?Date.now()-inAt:run!=null&&run>=(last.uptime||0)?run:last.uptime;
     const gains=Object.entries(last.xp).map(([k,v])=>[k,v-(start[k]??v)]).filter(([,d])=>d>0).sort((a,b)=>b[1]-a[1]);
     const top=[...last.loot].sort((a,b)=>(b.count||0)-(a.count||0))[0],unpriced=last.loot.filter(i=>!price(i)).length;
     const value=last.loot.reduce((t,i)=>t+(price(i)?.value??0)*(i.count||0),0);
     const parts=[gains[0]?'+'+nf(Math.round(gains[0][1]))+' '+gains[0][0]+' XP':'',top&&top.count>0?nf(top.count)+' '+top.name:'',value>=1||unpriced?'≈ '+gp(Math.round(value))+' gp of loot'+(unpriced?' + '+unpriced+' unpriced':''):''].filter(Boolean);
-    return (last.uptime?' after '+dur(last.uptime):'')+(parts.length?': '+parts.join(', '):'');
+    return (length?' after '+dur(length):'')+(parts.length?': '+parts.join(', '):'');
   }
   function moments(){const queued=[];const say=(kind,text)=>{queued.push({kind,text,at:Date.now()});};
     const moved={in:[],out:[]};
-    for(const b of S.bots){if(b.practice)continue;const was=worldSeen.get(b.name),is=!!b.inWorld;worldSeen.set(b.name,is);if(momentsPrimed&&was!==undefined&&was!==is)moved[is?'in':'out'].push(is?safeName(b.name):{name:safeName(b.name),text:sessionText(b.name)});else if(!is){sessionXp.delete(b.name);sessionLast.delete(b.name);}trackSession(b);}
+    for(const b of S.bots){if(b.practice)continue;const was=worldSeen.get(b.name),is=!!b.inWorld;worldSeen.set(b.name,is);if(momentsPrimed&&was!==undefined&&was!==is){if(is)sessionIn.set(b.name,Date.now());moved[is?'in':'out'].push(is?safeName(b.name):{name:safeName(b.name),text:sessionText(b.name)});}else if(!is){sessionXp.delete(b.name);sessionLast.delete(b.name);sessionIn.delete(b.name);}trackSession(b);}
     for(const [k,names] of Object.entries(moved)){if(names.length>4)say('Private',names.length+' accounts have logged '+k+'.');else for(const name of names)say('Private',typeof name==='string'?name+' has logged '+k+'.':name.name+' has logged out'+name.text+'.');}
     // A board's best rank is one account's; a move is announced for the same account, and another account taking the best
     // rank is its own line (comparing two accounts' ranks made lines such as "up from" another account's rank).
@@ -2193,14 +2358,21 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
     clearTimeout(globeTimers.get(skill));globeTimers.set(skill,setTimeout(()=>{el.remove();globeTimers.delete(skill);},10000));
   }
   // The hosted page's stale bar already reports old data, and the 3D view keeps its own live world feed.
-  function screens(){const loading=hud.querySelector('#game-loading'),lost=hud.querySelector('#game-lost'),live=typeof mode!=='undefined'&&mode==='3d'&&typeof VIEWER!=='undefined'&&VIEWER.state==='ready'&&VIEWER.feed===true&&typeof window!=='undefined'&&window.atlasLiveRoster?.();if(loading&&S)loading.hidden=true;if(lost)lost.hidden=!(S&&!live&&!document.documentElement.classList.contains('fleet-stale')&&(typeof connected!=='undefined'&&!connected||typeof lastReceived!=='undefined'&&Date.now()-lastReceived>10000));}
+  function screens(){if(typeof document!=='undefined'&&document.hidden)return;const loading=hud.querySelector('#game-loading'),lost=hud.querySelector('#game-lost'),live=typeof mode!=='undefined'&&mode==='3d'&&typeof VIEWER!=='undefined'&&VIEWER.state==='ready'&&VIEWER.feed===true&&typeof window!=='undefined'&&window.atlasLiveRoster?.();if(loading&&S)loading.hidden=true;if(lost)lost.hidden=!(S&&!live&&!document.documentElement.classList.contains('fleet-stale')&&(typeof connected!=='undefined'&&!connected||typeof lastReceived!=='undefined'&&Date.now()-lastReceived>10000));}
   setInterval(screens,2000);
-  setInterval(()=>{const b=typeof account==='function'?account():null;if(S&&b?.inWorld&&b.uptime){overlay();infoboxes();}},1000);
+  let pvpMemo=null;
+  const runHudTick=()=>{const b=typeof account==='function'?account():null;if(!S||!b?.inWorld||!b.uptime)return;pvpMemo=new WeakMap();try{overlay();infoboxes();}finally{pvpMemo=null;}};
+  setInterval(()=>{if(!document.hidden)runHudTick();},1000);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden||!S)return;screens();runHudTick();if(depletedNow.list.length){if(selectedPlugin==='world'&&body.dataset.plugin==='world')refreshWorld();overlaySync();}});
   // Map squares (map-squares/<mx>_<mz>.png, 4 px a tile): loaded as the view needs them, drawn when ready.
-  const squares=new Map(),squareRetryAt=new Map();
+  const squares=new Map(),squareRetryAt=new Map(),SQUARE_CACHE_MAX=128,SQUARE_RETRY_MAX=256;
   window.atlasSquare=(mx,mz)=>{
     const key=mx+'_'+mz;if(Date.now()<(squareRetryAt.get(key)||0))return null;let img=squares.get(key);
-    if(!img){img=new Image();img.onload=()=>{squareRetryAt.delete(key);if(typeof drawMap==='function')drawMap();if(typeof minimapSoon==='function')minimapSoon();else minimap();};img.onerror=()=>{squares.delete(key);squareRetryAt.set(key,Date.now()+(mz>57?600000:30000));/* North of the surface export most missing files mean no map data, so those retry rarely. */};img.src='map-squares/'+key+'.png';squares.set(key,img);}
+    if(img){squares.delete(key);squares.set(key,img);}
+    else{
+      while(squares.size>=SQUARE_CACHE_MAX)squares.delete(squares.keys().next().value);
+      img=new Image();img.onload=()=>{squareRetryAt.delete(key);if(typeof drawMap==='function')drawMap();if(typeof minimapSoon==='function')minimapSoon();else minimap();};img.onerror=()=>{squares.delete(key);while(squareRetryAt.size>=SQUARE_RETRY_MAX)squareRetryAt.delete(squareRetryAt.keys().next().value);squareRetryAt.set(key,Date.now()+(mz>57?600000:30000));/* North of the surface export most missing files mean no map data, so those retry rarely. */};img.src='map-squares/'+key+'.png';squares.set(key,img);
+    }
     return img.complete&&img.naturalWidth?img:null;
   };
   // The 2D camera, the game's view: it follows the watched account at FOLLOW_PX a tile and flies to a new target;
@@ -2226,7 +2398,7 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
     if(!done)cam.raf=requestAnimationFrame(camStep);
   }
   function camUpdate(){camTarget();if(!cam.raf)cam.raf=requestAnimationFrame(camStep);}
-  window.atlasCamera={goto(x,z){window.atlasFreeCamera=true;window.atlasDestination={x,z};cam.user=false;camUpdate();},reset(){window.atlasFreeCamera=true;cam.user=false;cam.userPpt=null;window.atlasDestination=null;camUpdate();},state:()=>({...cam})};
+  window.atlasCamera={goto(x,z){window.atlasFreeCamera=true;window.atlasDestination={x,z};cam.user=false;camUpdate();},reset(){window.atlasFreeCamera=true;window.atlasFreeFor=null;cam.user=false;cam.userPpt=null;window.atlasDestination=null;camUpdate();},state:()=>({...cam})};
   {
     const map=document.getElementById('map');
     if(map){
@@ -2238,7 +2410,7 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
         if(window.atlasFreeCamera||!account()){cam.tx=cam.cx;cam.tz=cam.cz;}cam.tppt=after;window.atlasCam={cx:cam.cx,cz:cam.cz,ppt:cam.ppt};drawMap();},{passive:false});
       let drag=null,dragged=false;
       map.addEventListener('pointerdown',e=>{if(e.button!==0)return;drag={x:e.clientX,z:e.clientY,cx:cam.cx,cz:cam.cz};dragged=false;map.setPointerCapture(e.pointerId);});
-      map.addEventListener('pointermove',e=>{if(!drag||cam.ppt==null)return;const dx=e.clientX-drag.x,dz=e.clientY-drag.z;if(!dragged&&Math.hypot(dx,dz)<4)return;dragged=true;window.atlasFreeCamera=true;window.atlasDestination=null;cam.user=true;cam.cx=drag.cx-dx/cam.ppt;cam.cz=drag.cz+dz/cam.ppt;cam.tx=cam.cx;cam.tz=cam.cz;cam.tppt=cam.ppt;window.atlasCam={cx:cam.cx,cz:cam.cz,ppt:cam.ppt};drawMap();});
+      map.addEventListener('pointermove',e=>{if(!drag||cam.ppt==null)return;const dx=e.clientX-drag.x,dz=e.clientY-drag.z;if(!dragged&&Math.hypot(dx,dz)<4)return;dragged=true;window.atlasFreeCamera=true;window.atlasFreeFor=null;window.atlasDestination=null;cam.user=true;cam.cx=drag.cx-dx/cam.ppt;cam.cz=drag.cz+dz/cam.ppt;cam.tx=cam.cx;cam.tz=cam.cz;cam.tppt=cam.ppt;window.atlasCam={cx:cam.cx,cz:cam.cz,ppt:cam.ppt};drawMap();});
       map.addEventListener('pointerup',()=>{drag=null;if(dragged)refresh();});map.addEventListener('pointercancel',()=>{drag=null;});
       map.addEventListener('click',e=>{if(dragged){dragged=false;e.stopImmediatePropagation();}},true);
     }
@@ -2255,6 +2427,8 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
     return true;
   }
   let linkRead=false,wall=null,wallLinked=false;
+  // True while the link names an account, a Watch or a free camera that the page has not applied yet.
+  window.atlasLinkPending=()=>!linkRead&&/(?:^|&)(?:a|watch|cam)=/.test(location.hash.slice(1));
   function followLinkedAccount(){
     if(linkRead)return;
     const q=new URLSearchParams(location.hash.slice(1)),name=q.get('a');
@@ -2281,13 +2455,35 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
     }
     const hash='#'+q;if(location.hash!==hash)history.replaceState(null,'',location.pathname+location.search+hash);
   }
+  // A link pasted or edited in an open tab is read again, as at startup (writeLink's replaceState fires no hashchange).
+  function linkChanged(){linkRead=false;restoreLinkedPlugin();if(S)render();}
+  window.addEventListener?.('hashchange',linkChanged);
   let questAccount=null;
+  function syncOrbs(orbBox,orbs,b,healthCurrent){
+    if(!orbBox)return;
+    const ids=orbs.map(o=>o[0]).join(',');
+    if(orbBox._ids!==ids){
+      orbBox._ids=ids;
+      orbBox.innerHTML=orbs.map(([id])=>`<div class="game-orb orb-${id}"><canvas class="orb-art" width="60" height="34" data-orb="${id}" data-frac=""></canvas><span class="orb-num"></span></div>`).join('');
+    }
+    const now=Date.now();
+    for(let i=0;i<orbs.length;i++){
+      const [id,label,value,max]=orbs[i],row=orbBox.children[i];if(!row)continue;
+      const c=row.firstElementChild,num=row.lastElementChild;
+      const title=`${label}: ${Math.floor(value)} / ${max}${id==='hp'?healthNote(b)+(typeof regenHpText==='function'?regenHpText(b,now):''):''}${id==='prayer'&&typeof prayerText==='function'?prayerText(b):''}`;
+      if(row.title!==title)row.title=title;
+      const text=String(Math.floor(value));if(num.textContent!==text)num.textContent=text;
+      const color=id==='hp'&&!healthCurrent?'#b8b8b8':orbColour(value,max);if(num.style.color!==color)num.style.color=color;
+      const frac=String(value!=null&&max?Math.max(0,Math.min(1,value/max)):0);
+      if(c.dataset.frac!==frac){c.dataset.frac=frac;drawOrb(c);}
+    }
+  }
   function refresh(){if(!S)return;followLinkedAccount();wallSync();writeLink();
     const b=account(),name=b?.name??null;
     if(name!==questAccount){questAccount=name;questDetail=null;}
-    app.classList.toggle('public-view',!window.atlasOperator());if(body.firstElementChild?.hasAttribute('data-snapshot-loading'))renderSnapshotPlugin(selectedPlugin);syncNotifyControls();$('#client-more').hidden=!window.atlasOperator();hud.querySelector('.game-bank')?.refreshObservation?.();camUpdate();screens();minimap();xpDrops(b);overlay();chatFeed();idleNotifier(b);levelUps();deaths();moments();if(selectedPlugin==='xp')refreshXp();if(selectedPlugin==='gear'&&body.dataset.plugin==='gear'){const ga=body.querySelector('.gear-advisor');if(ga)put(ga,gearAdvisorInner());}if(selectedPlugin==='boards'&&body.dataset.plugin==='boards'){const head=body.querySelector('.progress-head');if(head)put(head,boardSummary()+progressPanel());const rw=body.querySelector('.rivals-wrap');if(rw&&!rw.contains(document.activeElement))put(rw,rivalsPanel());refreshHiscoreAccount();}const data=body.querySelector('.info-data');if(data)put(data,infoData());if(selectedPlugin==='ge')refreshGe();if(selectedPlugin==='world'&&body.dataset.plugin==='world')refreshWorld();infoboxes();pvpHud();titleDiag();focusPaint();warmPlaces();respawnSync();trackTrails();overlaySync();lootShots();welcomeCard();setText($('#chat-name'),(b?safeName(b.name):'Spectator')+':');
+    app.classList.toggle('public-view',!window.atlasOperator());pvpMemo=new WeakMap();try{if(body.firstElementChild?.hasAttribute('data-snapshot-loading'))renderSnapshotPlugin(selectedPlugin);syncNotifyControls();$('#client-more').hidden=!window.atlasOperator();hud.querySelector('.game-bank')?.refreshObservation?.();camUpdate();screens();minimap();xpDrops(b);overlay();chatFeed();idleNotifier(b);levelUps();deaths();moments();if(selectedPlugin==='xp')refreshXp();if(selectedPlugin==='gear'&&body.dataset.plugin==='gear'){const ga=body.querySelector('.gear-advisor');if(ga)put(ga,gearAdvisorInner());}if(selectedPlugin==='boards'&&body.dataset.plugin==='boards'){const head=body.querySelector('.progress-head');if(head)put(head,boardSummary()+progressPanel());const rw=body.querySelector('.rivals-wrap');if(rw&&!rw.contains(document.activeElement))put(rw,rivalsPanel());refreshHiscoreAccount();}const data=body.querySelector('.info-data');if(data)put(data,infoData());if(selectedPlugin==='ge')refreshGe();if(selectedPlugin==='world'&&body.dataset.plugin==='world')refreshWorld();infoboxes();pvpHud();titleDiag();focusPaint();warmPlaces();respawnSync();trackTrails();overlaySync();lootShots();welcomeCard();setText($('#chat-name'),(b?safeName(b.name):'Spectator')+':');
     const health=recordedHp(b),healthCurrent=currentHp(b);
-    const orbBox=hud.querySelector('.game-orbs'),orbHtml=!b?'':[['hp','Hitpoints',health?.now,health?.max],['prayer','Prayer',level('Prayer')?.currentLevel,level('Prayer')?.level],['run','Run energy',b.runEnergy,100]].filter(o=>o[2]!=null).map(([id,label,value,max])=>`<div class="game-orb orb-${id}" title="${label}: ${Math.floor(value)} / ${max}${id==='hp'?healthNote(b)+(typeof regenHpText==='function'?regenHpText(b,Date.now()):''):''}${id==='prayer'&&typeof prayerText==='function'?E(prayerText(b)):''}"><canvas class="orb-art" width="60" height="34" data-orb="${id}" data-frac="${value!=null&&max?Math.max(0,Math.min(1,value/max)):0}"></canvas><span class="orb-num" style="color:${id==='hp'&&!healthCurrent?'#b8b8b8':orbColour(value,max)}">${Math.floor(value)}</span></div>`).join('');if(orbBox._h!==orbHtml){orbBox._h=orbHtml;orbBox.innerHTML=orbHtml;orbBox.querySelectorAll('canvas').forEach(drawOrb);}if(!(selectedTab==='settings'&&$('#game-panel').contains(document.activeElement)))gamePanel();}
+    const orbBox=hud.querySelector('.game-orbs'),orbRows=!b?[]:[['hp','Hitpoints',health?.now,health?.max],['prayer','Prayer',level('Prayer')?.currentLevel,level('Prayer')?.level],['run','Run energy',b.runEnergy,100]].filter(o=>o[2]!=null),orbHtml=orbRows.map(([id,label,value,max])=>`<div class="game-orb orb-${id}" title="${label}: ${Math.floor(value)} / ${max}${id==='hp'?healthNote(b)+(typeof regenHpText==='function'?regenHpText(b,Date.now()):''):''}${id==='prayer'&&typeof prayerText==='function'?E(prayerText(b)):''}"><canvas class="orb-art" width="60" height="34" data-orb="${id}" data-frac="${value!=null&&max?Math.max(0,Math.min(1,value/max)):0}"></canvas><span class="orb-num" style="color:${id==='hp'&&!healthCurrent?'#b8b8b8':orbColour(value,max)}">${Math.floor(value)}</span></div>`).join('');if(orbBox._h!==orbHtml){orbBox._h=orbHtml;syncOrbs(orbBox,orbRows,b,healthCurrent);}if(!(selectedTab==='settings'&&$('#game-panel').contains(document.activeElement)))gamePanel();}finally{pvpMemo=null;}}
   const previousRender=render;render=function(){previousRender();refresh();};
   const previousDrawMap=drawMap;drawMap=function(){previousDrawMap();minimapSoon();};
   const previousPick=pick;pick=function(name){if(name)linkRead=true;wallEnd(false);if(!touring)tourSet(false);const from=focusTarget(),b=S?.bots?.find(b=>b.name===name);previousPick(name);cam.user=false;if(mode==='2d'&&window.atlasFreeCamera&&b?.pos)window.atlasCamera.goto(b.pos.x,b.pos.z);focusMoved(from,name);refresh();};
@@ -2340,10 +2536,14 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
     if(to===from)return;
     flightTo=shown;focus.classList.add('flying');focusNote.classList.add('flying');focusSay('Flying to '+shown,15000);
   }
-  const focusFree=(name=null)=>{linkRead=true;sel=name;picked=true;window.atlasFreeCamera=true;window.atlasFollowOther=null;window.atlasDestination=null;rswFor=null;$('#rsw')?.contentWindow?.postMessage({atlasFreeCamera:true},location.origin);render();};
+  const focusFree=(name=null)=>{linkRead=true;sel=name;picked=true;window.atlasFreeCamera=true;window.atlasFreeFor=null;window.atlasFollowOther=null;window.atlasDestination=null;rswFor=null;$('#rsw')?.contentWindow?.postMessage({atlasFreeCamera:true},location.origin);render();};
   // The viewer loads these places while it is idle, so a swap to them has nothing to wait for. The [ and ] neighbours come
   // first, and a row under the pointer goes before them. One place stands for the accounts in the same 32-tile cell.
   let warmSent='';
+  // A viewer that turns ready (a first load, a retry, a return from 2D) holds no highlights and no warm places: the page
+  // sends them again at once, not at the next change or the 10 s resend.
+  let viewerReadySeen=false;
+  function viewerReadyNow(){const ready=typeof VIEWER!=='undefined'&&VIEWER.state==='ready';if(ready&&!viewerReadySeen){warmSent='';sentOverlay='';if(S){overlaySync(true);warmPlaces();}}viewerReadySeen=ready;}
   const TOUR_MS=45000;
   function warmPlaces(first){
     if(wall||mode!=='3d'||VIEWER.state!=='ready')return;
@@ -2371,6 +2571,9 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
   // Pixels between views, the colour there (the title bar's), the localStorage key, and the longest time between the
   // two clicks of a double click.
   const WALL_GAP=4,WALL_GAP_COLOUR='#1e1e1e',WALL_STORE='atlas-wall',WALL_DOUBLE_MS=450;
+  // A wall that the 3D view lost by itself (a failure, then the page's automatic retry) opens again when the view is
+  // ready, if the page still follows what the wall gave back. A choice of follow, or the 2D button, forgets it.
+  let wallResume=null;
   window.atlasWallOn=()=>!!wall;
   const wallPost=message=>$('#rsw')?.contentWindow?.postMessage(message,VIEWER.origin);
   const wallIsName=n=>typeof n==='string'&&(n===MARK||WALL_NAME.test(n));
@@ -2458,6 +2661,7 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
       layout:wallPrefs.layout,back:'grid',main,focus:main,ordered:wallPrefs.order.length>0,ratio:wallPrefs.ratio,locked:new Set(wallPrefs.locked),shares:{grid:wallSharesOf(wallPrefs.shares.grid),columns:wallSharesOf(wallPrefs.shares.columns)},strip:wallPrefs.strip,custom:false,rects:null,move:null,moving:false,seen:new Set(),offline:new Set(),hover:null,click:null};
     clearInterval(tourTimer);tourTimer=null;focusRowsHtml='';flightTo=null;focus.classList.remove('flying');focusNote.classList.remove('flying');
     window.atlasOpponentClear?.();
+    if(hud.classList?.contains?.('worldmap-open')){hud.classList.remove('worldmap-open');wallPost({atlasCloseWorldMap:true});}
     // The layout goes first, so the views open in it.
     wallPost({multiChrome:false});
     wallPost({multiLayout:{mode:wall.layout,main,gap:WALL_GAP,...(wall.ratio!==WALL_RATIO?{ratio:wall.ratio}:{}),...wallSizes(wall.layout),color:WALL_GAP_COLOUR,animate:!wallStill()}});
@@ -2471,6 +2675,7 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
   // The viewer returns to its single view before any follow message: a follow sent to the wall moves its first view.
   // With restore, the page follows what it followed when the wall opened. Without, the caller chooses the next follow.
   function wallEnd(restore=true){
+    if(!restore)wallResume=null;
     if(!wall)return false;
     const w=wall,ready=mode==='3d'&&VIEWER.state==='ready';wallDragEnd(null,false);wallSizeEnd(null);wallEdgeEnd(null);wall=null;
     wallPaint();
@@ -2489,9 +2694,11 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
   // account enters or leaves the world. The same accounts are not asked for twice. The views that stay keep their
   // order, and a new view goes last. When the main or the focused view leaves, the next view in the order takes its place.
   function wallSync(){
+    if(wallResume&&VIEWER.state==='idle')wallResume=null;
+    if(wallResume&&mode==='3d'&&VIEWER.state==='ready'){const r=wallResume;wallResume=null;if(r.sel===sel&&r.free===window.atlasFreeCamera&&r.other===window.atlasFollowOther&&wallNames().length)wallStart();}
     if(wallLinked&&mode==='3d'&&VIEWER.state==='ready'&&(window.atlasLiveRoster?.()||wallNames().length)){wallLinked=false;wallStart();}
     if(!wall)return;
-    if(mode!=='3d'||VIEWER.state!=='ready'){wallEnd();return;}
+    if(mode!=='3d'||VIEWER.state!=='ready'){const lost=['unavailable','checking','loading'].includes(VIEWER.state);wallEnd();if(lost)wallResume={sel,free:window.atlasFreeCamera,other:window.atlasFollowOther};return;}
     const now=wallNames();
     if(!now.length){wallEnd();focusSay('None of our accounts is in the world now. The wall is closed.',3200);return;}
     const key=wallKey(now);if(key===wall.sent){wallPaint();return;}
@@ -2829,7 +3036,7 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
       if(t.dot.className!=='wall-dot '+state)t.dot.className='wall-dot '+state;
       const label=safeName(name);if(t.name.textContent!==label)t.name.textContent=label;
       if(t.note.textContent!==note)t.note.textContent=note;
-      const num=place<=9?String(place):'';if(t.num.textContent!==num)t.num.textContent=num;
+      const num=String(place);if(t.num.textContent!==num){t.num.textContent=num;t.num.title=place<=9?'Shortcut key '+place:'Tile '+place;}
     });
     // The grip lies on the gap between the main view and the stack: to the right of the main view, or under it.
     const m=wall.layout==='main'&&wall.names.length>1?wall.rects?.[wall.names.indexOf(wall.main)]:null,other=m&&wall.rects.find(r=>r!==m);
@@ -2913,7 +3120,7 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
   function toast(text){hud.querySelector('.game-toast')?.remove();const el=document.createElement('div');el.className='game-toast';el.textContent=text;hud.append(el);setTimeout(()=>el.remove(),5000);}
   hud.addEventListener('input',e=>{if(!e.target.matches('[data-quest-search]'))return;questQuery=e.target.value;gamePanel();});
   body.addEventListener('click',e=>{if(e.target.closest('[data-notify-test]'))testNotify();if(e.target.closest('[data-notify-cancel]'))void setNotify(false);});
-  hud.onclick=e=>{const t=e.target.closest('[data-game-tab]');if(t){if(t.dataset.gameTab===selectedTab)hud.classList.toggle('game-panel-hidden');else{selectedTab=t.dataset.gameTab;hud.classList.remove('game-panel-hidden');gamePanel();enter($('#game-panel'));}}const c=e.target.closest('[data-chat]');if(c){const k=c.dataset.chat;if(chatOff.has(k))chatOff.delete(k);else chatOff.add(k);const on=!chatOff.has(k),s=c.querySelector('small');c.setAttribute('aria-pressed',String(on));s.textContent=on?'On':'Off';s.className=on?'':'off';renderChat();}if(e.target.closest('.chat-toggle,[data-toggle-chat]'))hud.classList.toggle('chat-hidden');const to3d=msg=>$('#rsw')?.contentWindow?.postMessage(msg,location.origin);if(e.target.closest('.minimap-compass')){if(typeof mode!=='undefined'&&mode==='3d')to3d({atlasCompass:true});else toast('The 2D map always faces north.');}if(e.target.closest('[data-viewer-worldmap]')){to3d({atlasOpenWorldMap:true});placesBox.hidden=true;}else if(e.target.closest('[data-places]')){placesBox.hidden=!placesBox.hidden;placesBox.querySelector('[data-viewer-worldmap]').hidden=!(typeof mode!=='undefined'&&mode==='3d');}else if(!e.target.closest('.game-places'))placesBox.hidden=true;const p=e.target.closest('[data-open-plugin]');if(p)showPlugin(p.dataset.openPlugin);if(e.target.closest('.game-logout')){selectedTab='logout';hud.classList.remove('game-panel-hidden');gamePanel();}if(e.target.closest('[data-logout]')){if(window.FleetShim?.signedIn?.())window.FleetShim.signOut();else toast('Nothing to log out of: this is the spectator view.');}if(e.target.closest('.game-xp'))showPlugin('xp');const a=e.target.closest('[data-view-action]');if(a)toast(a.dataset.viewAction+' · spectator view; no game input sent');const q=e.target.closest('[data-quest]');if(q){questDetail=q.dataset.quest;gamePanel();}const fr=e.target.closest('[data-friend]');if(fr){pick(fr.dataset.friend);}if(e.target.closest('[data-quest-back]')){questDetail=null;gamePanel();}const qf=e.target.closest('[data-quest-filter]');if(qf){questFilter=qf.dataset.questFilter;gamePanel();}const qs=e.target.closest('[data-quest-scope]');if(qs){questScope=qs.dataset.questScope;questDetail=null;questFilter='all';gamePanel();}const sk=e.target.closest('[data-skill]');if(sk){const st=level(sk.dataset.skill);toast(sk.dataset.skill+(st?' · Level '+st.level+(st.xp!=null?' · '+st.xp.toLocaleString()+' XP':''):' · not reported by this game'));}};
+  hud.onclick=e=>{const t=e.target.closest('[data-game-tab]');if(t){if(t.dataset.gameTab===selectedTab)hud.classList.toggle('game-panel-hidden');else{selectedTab=t.dataset.gameTab;hud.classList.remove('game-panel-hidden');gamePanel();enter($('#game-panel'));}}const c=e.target.closest('[data-chat]');if(c){const k=c.dataset.chat;if(chatOff.has(k))chatOff.delete(k);else chatOff.add(k);const on=!chatOff.has(k),s=c.querySelector('small');c.setAttribute('aria-pressed',String(on));s.textContent=on?'On':'Off';s.className=on?'':'off';renderChat();}if(e.target.closest('.chat-toggle,[data-toggle-chat]'))hud.classList.toggle('chat-hidden');const to3d=msg=>$('#rsw')?.contentWindow?.postMessage(msg,location.origin);if(e.target.closest('.minimap-compass')){if(typeof mode!=='undefined'&&mode==='3d')to3d({atlasCompass:true});else toast('The 2D map always faces north.');}if(e.target.closest('[data-viewer-worldmap]')){to3d({atlasOpenWorldMap:true});placesBox.hidden=true;}else if(e.target.closest('[data-places]')){placesBox.hidden=!placesBox.hidden;placesBox.querySelector('[data-viewer-worldmap]').hidden=!(typeof mode!=='undefined'&&mode==='3d');}else if(!e.target.closest('.game-places'))placesBox.hidden=true;const p=e.target.closest('[data-open-plugin]');if(p)showPlugin(p.dataset.openPlugin);if(e.target.closest('.game-logout')){selectedTab='logout';hud.classList.remove('game-panel-hidden');gamePanel();}if(e.target.closest('[data-logout]')){if(window.FleetShim?.signedIn?.())window.FleetShim.signOut();else toast(window.FleetShim?'Nothing to log out of: this is the spectator view.':'Nothing to log out of: this is the local operator console.');}if(e.target.closest('.game-xp'))showPlugin('xp');const a=e.target.closest('[data-view-action]');if(a)toast(a.dataset.viewAction+' · spectator view; no game input sent');const q=e.target.closest('[data-quest]');if(q){questDetail=q.dataset.quest;gamePanel();}const fr=e.target.closest('[data-friend]');if(fr){pick(fr.dataset.friend);}if(e.target.closest('[data-quest-back]')){questDetail=null;gamePanel();}const qf=e.target.closest('[data-quest-filter]');if(qf){questFilter=qf.dataset.questFilter;gamePanel();}const qs=e.target.closest('[data-quest-scope]');if(qs){questScope=qs.dataset.questScope;questDetail=null;questFilter='all';gamePanel();}const sk=e.target.closest('[data-skill]');if(sk){const st=level(sk.dataset.skill);toast(sk.dataset.skill+(st?' · Level '+st.level+(st.xp!=null?' · '+st.xp.toLocaleString()+' XP':''):' · not reported by this game'));}};
   body.addEventListener('submit',e=>{if(e.target.id==='hs-form'){e.preventDefault();lookup(e.target.querySelector('#hs-name').value);return;}const f=e.target.closest('.goal-request');if(!f)return;e.preventDefault();const text=f.text.value.trim();if(!text)return;if(!window.atlasCommand){notify('The command desk is not loaded.');return;}f.querySelector('button').disabled=true;window.atlasCommand('request',{text}).then(r=>{notify('request: '+String(r?.status||'sent').replaceAll('-',' '));f.text.value='';},err=>notify('Refused: '+(err?.message||err))).finally(()=>{f.querySelector('button').disabled=false;});});
   body.addEventListener('change',e=>{if(e.target.matches?.('[data-mark-colour]')){markColour=e.target.value;return;}const sc=e.target.dataset?.shotCfg;if(sc&&sc in shotCfg){shotCfg[sc]=sc==='loot'?Number(e.target.value)||0:e.target.checked;saveShotCfg();return;}if(e.target.matches?.('[data-calc-target]')){commitCalcTarget(e.target);return;}const hk=e.target.dataset?.hl;if(hk&&hk in hl){hl[hk]=e.target.checked;saveHl();if(hk==='wildOverlay'){if(typeof window!=='undefined')window.atlasWildVisible=!!hl.wildOverlay;if(typeof drawMap==='function')drawMap();minimap();}overlaySync(true);return;}if(e.target.matches?.('[data-hl-min]')){hl.groundMin=Number(e.target.value)||0;saveHl();overlaySync(true);return;}if(e.target.id==='rival-board'){rivalBoard=e.target.value;const w=body.querySelector('.rivals-wrap'),focused=document.activeElement===e.target;if(w){w.innerHTML=rivalsPanel();if(focused)w.querySelector('#rival-board')?.focus();}return;}if(e.target.dataset.notify!==undefined){void setNotify(e.target.checked);}});
   body.addEventListener('pointerdown',e=>{if(e.button===0&&e.isPrimary!==false&&e.target.closest?.('.xp-tracker')){cancelAnimationFrame(xpReleaseFrame);xpReleaseFrame=0;xpPointer=e.pointerId;}},true);
@@ -2935,7 +3142,7 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
     const gr=e.target.closest('[data-ge-src]');if(gr){geOpen=geOpen===gr.dataset.geSrc?null:gr.dataset.geSrc;geOpenName=gr.dataset.geName||'';refreshGe();return;}},true);
   body.addEventListener('click',e=>{const mk=e.target.closest('[data-mark-here],[data-mark-del],[data-mark-go],[data-mark-clear],[data-finder-pick],[data-finder-player],[data-finder-clear],[data-finder-go],[data-wild-go]');if(mk){const d=mk.dataset,b=account(),p=b?.live||b?.pos;
       if('markHere' in d){if(p)toggleMark(p.x,p.z,p.level||0);}else if('markDel' in d){marks.splice(Number(d.markDel),1);saveMarks();marksChanged();}else if('markClear' in d){marks=[];saveMarks();marksChanged();}
-      else if('markGo' in d||'finderGo' in d||'wildGo' in d){const [x,z]='markGo' in d?[marks[Number(d.markGo)]?.x,marks[Number(d.markGo)]?.z]:(d.finderGo||d.wildGo).split(',').map(Number);if(Number.isInteger(x)&&Number.isInteger(z)){if(typeof mode!=='undefined'&&mode==='3d')toast('Switch to 2D map to pan to '+x+', '+z+'.');else window.atlasCamera.goto(x,z);}}
+      else if('markGo' in d||'finderGo' in d||'wildGo' in d){const [x,z,lvl]='markGo' in d?[marks[Number(d.markGo)]?.x,marks[Number(d.markGo)]?.z,marks[Number(d.markGo)]?.level]:(d.finderGo||d.wildGo).split(',').map(Number);if(Number.isInteger(x)&&Number.isInteger(z)){if(typeof mode!=='undefined'&&mode==='3d'){if(typeof VIEWER!=='undefined'&&VIEWER.state==='ready'&&$('#rsw')?.contentWindow){wallEnd(false);window.atlasFreeCamera=true;window.atlasFollowOther=null;window.atlasDestination={x,z};const target={x,z};if(Number.isInteger(lvl)&&lvl>=0&&lvl<=3)target.level=lvl;$('#rsw').contentWindow.postMessage({panTo:target},VIEWER.origin||location.origin);window.atlasSyncRoofs?.();focusPaint();writeLink();overlay();toast('Camera panned to '+x+', '+z+'.');}else toast('The 3D view is not ready; switch to 2D map to pan to '+x+', '+z+'.');}else window.atlasCamera.goto(x,z);}}
       else if('finderPlayer' in d){finderPlayer=d.finderPlayer.toLowerCase();finderPick=null;sourcePin=null;finderResults('pick');overlaySync(true);minimap();}else if('finderPick' in d){finderPick=d.finderPick;finderSafe='finderSafe' in d;finderPlayer=null;sourcePin=null;finderResults('pick');overlaySync(true);minimap();}else if('finderClear' in d){finderPick=null;finderPlayer=null;finderResults('clear');overlaySync(true);minimap();}
       return;}
     const sh=e.target.closest('[data-shot]');if(sh){const s=shots.find(x=>x.id===sh.dataset.shot);if(s)openShot(s,sh);return;}const lk=e.target.closest('[data-lookup]');if(lk){lookup(lk.dataset.lookup);return;}const fw=e.target.closest('[data-world-follow]');if(fw){const name=fw.dataset.worldFollow,ours=S.bots.find(b=>b.name.toLowerCase()===name.toLowerCase()&&!b.practice),from=focusTarget();if(ours)pick(ours.name);else if(window.atlasFollow3d?.(name))focusMoved(from,name);else toast('The 3D view is not ready, so the camera cannot watch a player.');return;}if(e.target.closest('[data-ge-all]')){geAll=!geAll;geLimit=80;refreshGe();return;}const hm=e.target.closest('[data-hs-mode]');if(hm){hiscoresMode=hm.dataset.hsMode;hiscores();return;}if(e.target.closest('[data-xp-reset]')){const store=xpStore(),b=account(),key=b?.name||sel,tickMs=(typeof S!=='undefined'&&S?.world?.tickMs)||400,entry=b&&window.atlasXp?.archiveSession?.(store,b,Date.now(),{tickMs});if(entry)store.__history=window.atlasXp.recordSessionHistory?.(store.__history,safeName(b.name),entry);delete store[key];saveXpStore(store);refreshXp();}if(e.target.closest('[data-xp-clear-history]')){const store=xpStore(),b=account();if(store.__history&&b)delete store.__history[safeName(b.name)];saveXpStore(store);refreshXp();}if(e.target.closest('[data-xp-pause]')){const store=xpStore(),b=account(),base=b&&store[b.name];if(base){if(base.paused){const gap=Date.now()-base.paused.at;base.at+=gap;for(const k of b.skills||[])if(typeof k.xp==='number'&&base.paused.xp[k.name]!=null)base.xp[k.name]=(base.xp[k.name]??base.paused.xp[k.name])+(k.xp-base.paused.xp[k.name]);delete base.paused;}else base.paused={at:Date.now(),xp:Object.fromEntries((b.skills||[]).map(k=>[k.name,k.xp]))};saveXpStore(store);}refreshXp();}const hm2=e.target.closest('[data-xp-hide-maxed]');if(hm2){xpHideMaxed=hm2.checked;refreshXp();}if(e.target.closest('[data-calc-close]')){const skill=calcSkill;calcSkill=null;calcTarget=null;refreshXp(false,skill);return;}const cs=e.target.closest('[data-calc-skill]');if(cs&&!e.target.closest('input')){calcSkill=cs.dataset.calcSkill===calcSkill?null:cs.dataset.calcSkill;calcTarget=null;refreshXp();return;}const xs=e.target.closest('[data-xp-sort]');if(xs){xpSort=xs.dataset.xpSort;refreshXp();return;}const f=e.target.closest('[data-xp-focus]');if(f){pick(f.dataset.xpFocus);showPlugin('xp');}});
@@ -2959,18 +3166,17 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
       else notify('The command desk is not loaded.');};
     document.body.append(context);
   });
-  hud.querySelector('form').onsubmit=e=>{e.preventDefault();const input=e.currentTarget.querySelector('input'),text=input.value.trim();input.value='';if(!text)return;if(text.startsWith('::plugin ')){const id=text.slice(9).trim();const usable=typeof window.atlasCommandPlugins==='function'?window.atlasCommandPlugins():plugins.filter(p=>window.atlasOperator()||!(OPERATOR_PLUGINS.includes(p[0])||PUBLIC_HIDDEN.includes(p[0])));if(usable.some(p=>p[0]===id))showPlugin(id);else notify('Unknown plugin. Use '+usable.map(p=>p[0]).join(', ')+'.');}else if(text.startsWith('::focus ')){const name=text.slice(8).trim(),b=S?.bots.find(b=>b.name.toLowerCase()===name.toLowerCase());if(b)pick(b.name);else notify('No observed account matches that name.');}else if(/^::(request|pause|resume|help|swarm|job|coordinator)\b/.test(text)){
+  hud.querySelector('form').onsubmit=e=>{e.preventDefault();const input=e.currentTarget.querySelector('input'),text=input.value.trim();input.value='';if(!text)return;if(text.startsWith('::plugin ')){const id=text.slice(9).trim();const usable=typeof window.atlasCommandPlugins==='function'?window.atlasCommandPlugins():plugins.filter(p=>window.atlasOperator()||!(OPERATOR_PLUGINS.includes(p[0])||PUBLIC_HIDDEN.includes(p[0])));if(usable.some(p=>p[0]===id))showPlugin(id);else notify('Unknown plugin. Use '+usable.map(p=>p[0]).join(', ')+'.');}else if(text.startsWith('::focus ')){const name=text.slice(8).trim(),b=S?.bots.find(b=>b.name.toLowerCase()===name.toLowerCase());if(b)pick(b.name);else notify('No observed account matches that name.');}else if(/^::(request|pause|resume|help|swarm|job|brain)\b/.test(text)){
       const [,verb,rest='']=text.match(/^::(\w+)\s*(.*)$/)||[];
-      if(verb==='help'){notify(window.atlasOperator()?'Commands: !lvl <skill> · !total · !qp · !cmb · !price <item> · ::request <text> · ::pause <account> · ::resume <account> · ::job <account> on|off · ::swarm pause|resume · ::coordinator pause|resume · ::plugin <id> · ::focus <account>':'Commands: !lvl <skill> · !total · !qp · !cmb · !price <item> · ::plugin <id> · ::focus <account>. Sign in as owner for ::request, ::pause, ::resume, ::job, ::swarm and ::coordinator.');return;}
+      if(verb==='help'){notify(window.atlasOperator()?'Commands: !lvl <skill> · !total · !qp · !cmb · !price <item> · ::request <text> · ::pause <account> · ::resume <account> · ::job <account> on|off · ::swarm pause|resume · ::brain pause|resume · ::plugin <id> · ::focus <account>':'Commands: !lvl <skill> · !total · !qp · !cmb · !price <item> · ::plugin <id> · ::focus <account>. Sign in as owner for ::request, ::pause, ::resume, ::job, ::swarm and ::brain.');return;}
       if(!window.atlasOperator()){notify('Sign in as owner to send commands.');return;}
       if(!window.atlasCommand){notify('The command desk is not loaded.');return;}
       let send=null;
       if(verb==='request')send=rest?{action:'request',extra:{text:rest.slice(0,500)}}:null;
-      else if(verb==='swarm')send=/^(pause|resume)$/.test(rest)?{action:'swarm-'+rest,extra:{}}:null;
-      else if(verb==='coordinator')send=/^(pause|resume)$/.test(rest)?{action:rest,extra:{}}:null;
+      else if(verb==='swarm'||verb==='brain')send=/^(pause|resume)$/.test(rest)?{action:verb==='swarm'?'swarm-'+rest:rest,extra:{}}:null;
       else if(verb==='job'){const m=rest.match(/^([A-Za-z0-9]{1,12})\s+(on|off)$/);send=m?{action:m[2]==='on'?'job-enable':'job-disable',extra:{account:m[1]}}:null;}
       else send=rest&&/^[A-Za-z0-9]{1,12}$/.test(rest)?{action:verb==='pause'?'account-pause':'account-release',extra:{account:rest}}:null;
-      if(!send){notify(verb==='request'?'::request needs the request text.':verb==='swarm'||verb==='coordinator'?'::'+verb+' pause or ::'+verb+' resume.':verb==='job'?'::job <account> on or off.':'::'+verb+' needs an account name.');return;}
+      if(!send){notify(verb==='request'?'::request needs the request text.':verb==='swarm'||verb==='brain'?'::'+verb+' pause or ::'+verb+' resume.':verb==='job'?'::job <account> on or off.':'::'+verb+' needs an account name.');return;}
       notify('Sending '+send.action+(send.extra.account?' '+send.extra.account:'')+'…');
       window.atlasCommand(send.action,send.extra).then(r=>notify(send.action+': '+String(r?.status||'sent').replaceAll('-',' ')),e=>notify('Refused: '+(e?.message||e)));
     }else if(/^!(lvl|level|total|qp|cmb|price)\b/i.test(text)){const reply=chatLookup(text);pushChat({kind:'Game',name:'',text:reply,at:Date.now()});}
@@ -3022,7 +3228,7 @@ const skills=['Attack','Hitpoints','Mining','Strength','Agility','Smithing','Def
     let el=hud.querySelector('.game-opponent');if(!el){el=document.createElement('div');el.className='game-opponent';el.setAttribute('aria-live','polite');hud.append(el);}
     el.hidden=false;el.innerHTML='<b>'+E(name)+(lvl?' <small>(level-'+lvl+')</small>':'')+'</b><div class="opponent-hp"><i style="width:'+Math.max(0,Math.min(100,Math.round(cur/Math.max(1,max)*100)))+'%"></i><span>'+cur+' / '+max+'</span></div>'+(o.kind==='npc'?opponentDropsHtml(o.type,name):'');
   }
-  window.addEventListener('message',e=>{if(e.origin!==location.origin||e.source!==$('#rsw').contentWindow||!e.data||typeof e.data!=='object')return;if(e.data?.viewerTiming&&!wall)focusLanded();wallMessage(e.data);wallFrameKey(e.data.atlasWallKey);if(e.data.viewerCapture)shotReply(e.data.viewerCapture);if(mode==='3d'&&VIEWER.state==='ready'&&e.data.atlasDepleted&&Array.isArray(e.data.atlasDepleted.list)){depletedNow={tick:Number(e.data.atlasDepleted.tick)||0,list:e.data.atlasDepleted.list.slice(0,500),at:Date.now()};if(selectedPlugin==='world'&&body.dataset.plugin==='world')refreshWorld();}if(e.data?.viewerState&&S){wallSync();focusPaint();}if(e.data?.atlasStep===1||e.data?.atlasStep===-1)focusStep(e.data.atlasStep);if(e.data?.atlasRoster)window.atlasRosterIn(e.data.atlasRoster);if(e.data&&'atlasOpponent' in e.data){const o=e.data.atlasOpponent;if(o?.kind==='npc'&&Number.isInteger(o.type)){const who=account()?.name??null;if(who!==targetsFor){targetsFor=who;recentTargets=[];}if(!recentTargets.includes(o.type)){recentTargets=[o.type,...recentTargets].slice(0,3);overlaySync();}}opponentBox(o&&Array.isArray(o.hp)&&o.hp.length===2&&o.hp.every(Number.isFinite)&&(o.kind==='npc'?Number.isInteger(o.type):typeof o.name==='string')?o:null);}const c3=e.data?.atlasCamera3d;if(c3&&[c3.x,c3.z,c3.yaw].every(Number.isFinite)){window.atlasCam3d={x:c3.x,z:c3.z,yaw:c3.yaw,at:Date.now()};minimapSoon();}const m=e.data?.atlasChat;if(typeof e.data?.atlasWorldMap==='boolean')hud.classList.toggle('worldmap-open',e.data.atlasWorldMap);if(!m||typeof m.text!=='string'||typeof m.name!=='string'||typeof m.key!=='string'||seenChat.has(m.key))return;seenChat.add(m.key);if(seenChat.size>500)seenChat.delete(seenChat.values().next().value);pushChat({kind:'Public',name:m.name.slice(0,32),text:m.text.slice(0,500),at:toBrowserAt(Number.isFinite(m.at)?m.at:Date.now())});});
+  window.addEventListener('message',e=>{if(e.origin!==location.origin||e.source!==$('#rsw').contentWindow||!e.data||typeof e.data!=='object')return;if(e.data?.viewerTiming&&!wall)focusLanded();wallMessage(e.data);wallFrameKey(e.data.atlasWallKey);if(e.data.viewerCapture)shotReply(e.data.viewerCapture);if(mode==='3d'&&VIEWER.state==='ready'&&e.data.atlasDepleted&&Array.isArray(e.data.atlasDepleted.list)){depletedNow={tick:Number(e.data.atlasDepleted.tick)||0,list:e.data.atlasDepleted.list.slice(0,500),at:Date.now()};if(selectedPlugin==='world'&&body.dataset.plugin==='world')refreshWorld();}if(e.data?.viewerState){viewerReadyNow();if(S){wallSync();focusPaint();}}if(e.data?.atlasStep===1||e.data?.atlasStep===-1)focusStep(e.data.atlasStep);if(e.data?.atlasRoster)window.atlasRosterIn(e.data.atlasRoster);if(e.data&&'atlasOpponent' in e.data){const o=e.data.atlasOpponent;if(o?.kind==='npc'&&Number.isInteger(o.type)){const who=account()?.name??null;if(who!==targetsFor){targetsFor=who;recentTargets=[];}if(!recentTargets.includes(o.type)){recentTargets=[o.type,...recentTargets].slice(0,3);overlaySync();}}opponentBox(o&&Array.isArray(o.hp)&&o.hp.length===2&&o.hp.every(Number.isFinite)&&(o.kind==='npc'?Number.isInteger(o.type):typeof o.name==='string')?o:null);}const c3=e.data?.atlasCamera3d;if(c3&&[c3.x,c3.z,c3.yaw].every(Number.isFinite)){window.atlasCam3d={x:c3.x,z:c3.z,yaw:c3.yaw,at:Date.now()};minimapSoon();}const m=e.data?.atlasChat;if(typeof e.data?.atlasWorldMap==='boolean')hud.classList.toggle('worldmap-open',e.data.atlasWorldMap);if(!m||typeof m.text!=='string'||typeof m.name!=='string'||typeof m.key!=='string'||seenChat.has(m.key))return;seenChat.add(m.key);if(seenChat.size>500)seenChat.delete(seenChat.values().next().value);pushChat({kind:'Public',name:m.name.slice(0,32),text:m.text.slice(0,500),at:toBrowserAt(Number.isFinite(m.at)?m.at:Date.now())});});
   const gameKeys=e=>{
     if(document.querySelector?.('dialog[open]')||e.target.closest?.('.op-palette-overlay,.op-detail-overlay,.game-bank'))return;
     if(e.key==='Tab'&&e.target===document.body)e.stopPropagation();

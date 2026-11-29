@@ -188,10 +188,11 @@ describe('public polls', () => {
     });
 });
 describe('data age', () => {
-    test('a file is stale once current() stops counting it live: 15 minutes public, 3 minutes control', () => {
+    // Public: a 10-minute publish period plus up to 10 minutes in the Pages CDN (max-age=600), so 25 minutes.
+    test('a file is stale once current() stops counting it live: 25 minutes public, 3 minutes control', () => {
         const at = 1_000_000, min = 60000;
-        expect(shim.dataAge({ hosted: { at } }, at + 14 * min, false).stale).toBe(false);
-        expect(shim.dataAge({ hosted: { at } }, at + 16 * min, false)).toEqual({ at, ms: 16 * min, stale: true, text: '16m' });
+        expect(shim.dataAge({ hosted: { at } }, at + 21 * min, false).stale).toBe(false);
+        expect(shim.dataAge({ hosted: { at } }, at + 26 * min, false)).toEqual({ at, ms: 26 * min, stale: true, text: '26m' });
         expect(shim.dataAge({ hosted: { at } }, at + 4 * min, true).stale).toBe(true);
         expect(shim.dataAge({ now: at }, at + 5 * min, false).stale).toBe(false);
         expect(shim.dataAge({}, at, false)).toBeNull();

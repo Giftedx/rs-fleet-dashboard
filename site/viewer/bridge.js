@@ -473,7 +473,7 @@
                 for (const i of Array.isArray(message.rn) ? message.rn : [])
                   npcs.delete(i);
                 if (privacyReady && renderReady && !failed && host.parent !== host) {
-                  const follow = new host.URL(host.location.href).searchParams.get("follow")?.toLowerCase();
+                  const follow = pageFollowPolls > 0 && pageFollow || new host.URL(host.location.href).searchParams.get("follow")?.toLowerCase();
                   let slot;
                   if (follow) {
                     for (const [i, n] of names)
@@ -542,6 +542,20 @@
     multiFocus: multiView,
     multiChrome: (v) => typeof v === "boolean",
     multiLayout: (v) => !!v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).every((k) => Object.hasOwn(layoutRules, k) && layoutRules[k](v[k]))
+  }, validPanTo = (v) => !!v && typeof v === "object" && !Array.isArray(v) && typeof v.x === "number" && Number.isFinite(v.x) && v.x >= 0 && v.x < 16384 && typeof v.z === "number" && Number.isFinite(v.z) && v.z >= 0 && v.z < 16384 && (v.level === void 0 || Number.isInteger(v.level) && v.level >= 0 && v.level <= 3), closeWorldMap = () => {
+    const modal = host.document?.querySelector?.(".worldmap-modal-overlay");
+    if (!modal)
+      return;
+    const closeBtn = modal.querySelector?.(".worldmap-close-button,.worldmap-close,.close,button");
+    if (closeBtn?.click)
+      closeBtn.click();
+    else if (typeof host.KeyboardEvent === "function")
+      (modal.querySelector?.(".worldmap-modal") ?? modal).dispatchEvent?.(new host.KeyboardEvent("keydown", { key: "Escape", bubbles: !0 }));
+    if (!host.document?.querySelector?.(".worldmap-modal-overlay") && publishedWorldMap) {
+      publishedWorldMap = !1;
+      if (privacyReady && renderReady && !failed && host.parent !== host)
+        host.parent.postMessage({ atlasWorldMap: !1 }, host.location.origin);
+    }
   };
   host.addEventListener("message", (event) => {
     const data = event.data, keys = data && typeof data === "object" ? Object.keys(multiRules).filter((k) => (k in data)) : [];
@@ -553,6 +567,8 @@
       if ("multi" in data) {
         multiAsked = data.multi.slice();
         multiHover = -1;
+        if (multiAsked.length)
+          closeWorldMap();
       }
       if ("multiOrder" in data) {
         const left = multiAsked.slice(), first = [];
@@ -562,6 +578,21 @@
             first.push(left.splice(i, 1)[0]);
         }
         multiAsked = [...first, ...left];
+      }
+    }
+    if (data && typeof data === "object" && "panTo" in data) {
+      if (!(event.origin === host.location.origin && event.source === host.parent) || !validPanTo(data.panTo)) {
+        event.stopImmediatePropagation();
+        return;
+      }
+      freeCameraPolls = 0;
+      pageFollow = "";
+      pageFollowPolls = 0;
+      publishedFollow = null;
+      const cur = new host.URL(host.location.href);
+      if (cur.searchParams.has("follow") && host.history?.replaceState) {
+        cur.searchParams.delete("follow");
+        host.history.replaceState(host.history.state, "", cur.href);
       }
     }
     if (event.origin !== host.location.origin || event.source !== host.parent || !event.data || typeof event.data !== "object")
@@ -587,6 +618,8 @@
       host.document?.querySelector(".minimap-container .compass")?.click();
     if (event.data.atlasOpenWorldMap === !0)
       host.document?.querySelector(".minimap-container .worldmap-icon")?.click();
+    if (event.data.atlasCloseWorldMap === !0)
+      closeWorldMap();
     if (typeof event.data.follow === "string") {
       freeCameraPolls = 0;
       publishedFollow = new host.URL(host.location.href).searchParams.get("follow");
@@ -645,8 +678,8 @@
     }, !0);
   }
   host.addEventListener("keydown", (event) => {
-    const wallKey = !event.ctrlKey && !event.altKey && !event.metaKey && !/^(?:INPUT|SELECT|TEXTAREA)$/.test(event.target?.tagName ?? "") && typeof event.key === "string" && (event.key === "\\" || multiAsked.length > 0 && /^(?:Arrow(?:Left|Right|Up|Down)|[hjklfHJKLF1-9? ]|Enter|Escape)$/.test(event.key));
-    if (event.key !== "[" && event.key !== "]" && !wallKey)
+    const plain = !event.ctrlKey && !event.altKey && !event.metaKey && !/^(?:INPUT|SELECT|TEXTAREA)$/.test(event.target?.tagName ?? ""), wallKey = plain && typeof event.key === "string" && (event.key === "\\" || multiAsked.length > 0 && /^(?:Arrow(?:Left|Right|Up|Down)|[hjklfHJKLF1-9? ]|Enter|Escape)$/.test(event.key));
+    if (!(plain && (event.key === "[" || event.key === "]")) && !wallKey)
       return;
     event.stopImmediatePropagation();
     event.preventDefault();
@@ -657,7 +690,11 @@
     else
       host.parent.postMessage({ atlasStep: event.key === "]" ? 1 : -1 }, host.location.origin);
   }, !0);
-  host.addEventListener("error", () => fail("The 3D viewer reported an error; use the 2D map."));
+  host.addEventListener("error", (event) => {
+    if (/^ResizeObserver loop/.test(String(event?.message ?? "")))
+      return;
+    fail("The 3D viewer reported an error; use the 2D map.");
+  });
   host.document?.addEventListener?.("webglcontextlost", () => fail("The 3D view lost its graphics context."), !0);
   host.addEventListener("unhandledrejection", (event) => {
     if (event.reason?.name !== "AbortError")

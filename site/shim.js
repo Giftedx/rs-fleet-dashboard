@@ -55,7 +55,7 @@
         return address.replace(/^(https:|wss:)\/\/rs-sdk-demo\.fly\.dev(?=[/?#]|$)/, '$1//rs-sdk.maxbittker.com');
     }
     const SETTINGS = global.FLEET_CONFIG || {};
-    const CONFIG = { repo: SETTINGS.repo || pagesRepo(global.location), publicPollMs: 30000, publicEveryMs: 600000, controlPollMs: 30000, publicFreshMs: 15 * 60000, controlFreshMs: 3 * 60000, heartbeatMs: 4000, tokenKey: 'fleet-command.token', api: 'https://api.github.com' };
+    const CONFIG = { repo: SETTINGS.repo || pagesRepo(global.location), publicPollMs: 30000, publicEveryMs: 600000, controlPollMs: 30000, publicFreshMs: 25 * 60000, controlFreshMs: 3 * 60000, heartbeatMs: 4000, tokenKey: 'fleet-command.token', api: 'https://api.github.com' };
     const CONTROL_PATH = '/repos/' + CONFIG.repo + '/contents/control.json?ref=data';
     let clockOffset = 0; // viewer clock against the Pages server's Date header, for publicDue
     const MAIN_MARK = '⟦MAIN⟧';
@@ -67,7 +67,7 @@
         if (path === '/api/map') return { kind: 'file', file: 'map.bin' };
         // The 3D viewer is hosted next to the page (viewer/, a build of the rs-world fork); it streams
         // the public world feed itself and reads api/hidden-names and api/our-names as files beside the page.
-        if (path === '/api/viewer-health') return { kind: 'json', body: { available: true, url: 'viewer/?build=100567e666' + '&live=' + encodeURIComponent(gameDialAddress('wss://' + (SETTINGS.server || 'rs-sdk-demo.fly.dev') + '/worldfeed')), reason: null } };
+        if (path === '/api/viewer-health') return { kind: 'json', body: { available: true, url: 'viewer/?build=2dc64802c9' + '&live=' + encodeURIComponent(gameDialAddress('wss://' + (SETTINGS.server || 'rs-sdk-demo.fly.dev') + '/worldfeed')), reason: null } };
         if (path === '/api/viewer-timing') return { kind: 'json', body: { ok: true } };
         if (path === '/api/reveal') return { kind: 'reveal' };
         if (path === '/api/our-names' || path === '/api/hidden-names') return { kind: 'json', body: [] };
@@ -270,15 +270,33 @@
     // The page opens EventSource('/events') for a state every 2 s; here a poll of the published file stands in.
     global.EventSource = class {
         constructor(url) {
-            this.onmessage = null; this.onerror = null; this.readyState = 1; this.last = null;
-            if (route(url) || url === '/events') { this.tick(); this.timer = setInterval(() => this.tick(), signedIn() ? CONFIG.controlPollMs : CONFIG.publicPollMs); this.beat = setInterval(() => this.heartbeat(), CONFIG.heartbeatMs); }
+            this.onmessage = null; this.onerror = null; this.readyState = 1; this.last = null; this._onVis = null;
+            if (route(url) || url === '/events') {
+                this.tick();
+                this.timer = setInterval(() => this.tick(), signedIn() ? CONFIG.controlPollMs : CONFIG.publicPollMs);
+                this.beat = setInterval(() => this.heartbeat(), CONFIG.heartbeatMs);
+                if (global.document && typeof global.document.addEventListener === 'function') {
+                    this._onVis = () => {
+                        if (this.readyState === 2 || global.document.hidden) return;
+                        this.heartbeat();
+                        this.tick();
+                    };
+                    global.document.addEventListener('visibilitychange', this._onVis);
+                }
+            }
         }
         async tick() {
             if (this.readyState === 2 || this.polling || !signedIn() && !publicDue(this.last, Date.now())) return;
+            if (!signedIn() && this.waitUntil && Date.now() < this.waitUntil) return;
             this.polling = true;
             try {
                 const state = await loadState();
                 if (this.readyState === 2) return;
+                // A stopped publisher leaves the same file up, which publicDue then counts as due on every poll: each
+                // read that brings back the same file doubles the wait before the next, up to publicEveryMs.
+                const same = !signedIn() && Number.isFinite(state?.hosted?.at) && state.hosted.at === this.last?.hosted?.at;
+                this.repeats = same ? (this.repeats || 0) + 1 : 0;
+                this.waitUntil = same ? Date.now() + Math.min(CONFIG.publicEveryMs, CONFIG.publicPollMs * 2 ** this.repeats) : 0;
                 this.last = state;
                 this.failed = false;
                 lastError = '';
@@ -302,7 +320,15 @@
             if (published || changed) badge();
             if (!this.failed && (published || !age.stale)) this.onmessage?.({ data: JSON.stringify(snapshotFrame(this.last, measured)) });
         }
-        close() { clearInterval(this.timer); clearInterval(this.beat); this.readyState = 2; this.last = null; this.onmessage = null; this.onerror = null; }
+        close() {
+            clearInterval(this.timer);
+            clearInterval(this.beat);
+            if (this._onVis && global.document && typeof global.document.removeEventListener === 'function') {
+                global.document.removeEventListener('visibilitychange', this._onVis);
+            }
+            this._onVis = null;
+            this.readyState = 2; this.last = null; this.onmessage = null; this.onerror = null;
+        }
     };
     // Sign-in lives in the page's own title bar (client-shell.js builds it after this script runs). The token goes to
     // GitHub only, over the API, never to the page's own origin.
@@ -310,10 +336,10 @@
         const title = document.querySelector('.client-title');
         if (!title) { if (document.body) setTimeout(badge, 200); return; }
         let box = document.getElementById('fleet-bar');
-        if (!document.getElementById('fleet-style')) { const st = document.createElement('style'); st.id = 'fleet-style'; st.textContent = '#fleet-bar{white-space:nowrap}@media(max-width:740px){#fleet-bar>span{display:none}}#fleet-signin-box::backdrop{background:#0009}' +
+        if (!document.getElementById('fleet-style')) { const st = document.createElement('style'); st.id = 'fleet-style'; st.textContent = '#fleet-bar{white-space:nowrap;margin-left:6px}@media(min-width:1200px){.client-title .focus+#fleet-bar,.client-title .title-diag[hidden]+#fleet-bar{margin-left:auto}.client-title #fleet-bar+#client-sidebar{margin-left:0}}@media(max-width:740px){#fleet-bar>span{display:none}}#fleet-signin-box::backdrop{background:#0009}' +
             '#fleet-stale{position:fixed;left:0;right:0;top:28px;height:22px;box-sizing:border-box;z-index:75;padding:0 10px;background:#5a1410;border-bottom:1px solid #000;color:#ffd7a0;font:12px/21px Arial,sans-serif;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
             '.fleet-stale #world-panel,.fleet-stale .game-hud,.fleet-stale .client-plugin,.fleet-stale .client-rail{top:50px!important}'; document.head.appendChild(st); }
-        if (!box) { box = document.createElement('span'); box.id = 'fleet-bar'; box.style.cssText = 'display:inline-flex;align-items:center;gap:6px;margin-left:6px;font:11px Arial,sans-serif;color:#bbb'; const anchor = title.querySelector('#client-sidebar'); title.insertBefore(box, anchor || null); }
+        if (!box) { box = document.createElement('span'); box.id = 'fleet-bar'; box.style.cssText = 'display:inline-flex;align-items:center;gap:6px;font:11px Arial,sans-serif;color:#bbb'; const anchor = title.querySelector('#client-sidebar'); title.insertBefore(box, anchor || null); }
         const state = (PREVIEW ? 'Control preview · commands are not sent' : signedIn() ? 'Control · ' + login : 'Public view · read only') + (age && age.stale ? ' · data ' + age.text + ' old' : '');
         const buttonId = signedIn() ? 'fleet-signout' : 'fleet-signin';
         if (!box.querySelector('#' + buttonId)) {

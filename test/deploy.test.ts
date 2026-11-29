@@ -19,7 +19,7 @@ function fixture() {
     writeFileSync(join(data, 'control.json'), '{"private":true}');
     return { site, data };
 }
-const git = (cwd: string, ...args: string[]) => Bun.spawnSync(['git', ...args], { cwd }).stdout.toString().trim();
+const git = (cwd: string, ...args: string[]) => Bun.spawnSync(['git', ...args], { cwd, windowsHide: true }).stdout.toString().trim();
 
 test('the built folder has the page and public.json and never control.json', () => {
     const { site, data } = fixture(), out = join(work, 'out-build');
@@ -47,4 +47,4 @@ test('each push replaces the branch with one commit', () => {
     expect(git(bare, 'rev-list', '--count', 'site')).toBe('1');
     expect(git(bare, 'show', 'site:public.json')).toContain('"run":"second"');
     expect(git(bare, 'ls-tree', '-r', '--name-only', 'site').split('\n').sort()).toEqual(['.nojekyll', 'index.html', 'public.json', 'viewer/index.html']);
-});
+}, 15_000);

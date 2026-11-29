@@ -64,11 +64,12 @@ export function rewrite(name: string, text: string): string {
         text = text.replaceAll("'/worldmap.png'", "'worldmap.webp'");
         // site/items.webp has the same pixels as items.png at 0.7 MB instead of 1.2 MB. The query stays the PNG's hash.
         text = text.replace(/url\('items\.png(?=[?'])/g, "url('items.webp");
-        if (!text.includes('shim.js')) text = text.replace(/<head>/, '<head><script src="shim.js"></script>');
-        if (!text.includes('config.js')) text = text.replace('<script src="shim.js', '<script src="config.js"></script><script src="shim.js');
+        // The tests look for each tag, not the file name: the page's own comments can name these files.
+        if (!/<script src="shim\.js/.test(text)) text = text.replace(/<head>/, '<head><script src="shim.js"></script>');
+        if (!/<script src="config\.js/.test(text)) text = text.replace('<script src="shim.js', '<script src="config.js"></script><script src="shim.js');
         text = configureServer(text);
         if (!text.includes('<base ')) text = text.replace(/<head>/, '<head><base href="./">');
-        if (!text.includes('runelite-chrome.css')) text = text.replace('</head>', '<link rel="stylesheet" href="runelite-chrome.css"></head>');
+        if (!/<link rel="stylesheet" href="runelite-chrome\.css/.test(text)) text = text.replace('</head>', '<link rel="stylesheet" href="runelite-chrome.css"></head>');
     }
     if (name.endsWith('.css') || name.endsWith('.js')) text = text.replaceAll("'/map-squares/'", "'map-squares/'").replaceAll(`'/${ASSET_DIR}/`, `'${ASSET_DIR}/`).replaceAll(`"/${ASSET_DIR}/`, `"${ASSET_DIR}/`).replaceAll(`(/${ASSET_DIR}/`, `(${ASSET_DIR}/`);
     // Both scripts build different parts of the toolbar from the owner's verified sign-in state.
@@ -76,14 +77,20 @@ export function rewrite(name: string, text: string): string {
     if (name === 'client-shell.js' || name === 'operations.js') text = 'FleetShim.ready.then(() => {\n' + text + '\n});\n';
     return text;
 }
-// GitHub Pages caches every file for ten minutes. A content hash on each script and style link makes a deploy
+// GitHub Pages caches every file for ten minutes. A content hash on each script, style, and worldmap image makes a deploy
 // take effect on the next load; the links point at the files as they are in `to` (shim.js included).
 export function stampVersions(html: string, dir: string): string {
-    return html.replace(/((?:src|href)=")([a-z-]+\.(?:js|css))(?:\?v=[0-9a-f]+)?(")/g, (whole, pre, file, post) => {
+    html = html.replace(/((?:src|href)=")([a-z-]+\.(?:js|css))(?:\?v=[0-9a-f]+)?(")/g, (whole, pre, file, post) => {
         const path = join(dir, file);
         if (!existsSync(path)) return whole;
         return `${pre}${file}?v=${createHash('sha256').update(readFileSync(path, 'utf8').replaceAll('\r\n', '\n')).digest('hex').slice(0, 10)}${post}`;
     });
+    const mapPath = join(dir, 'worldmap.webp');
+    if (existsSync(mapPath)) {
+        const mapHash = createHash('sha256').update(readFileSync(mapPath)).digest('hex').slice(0, 10);
+        html = html.replace(/(['"])worldmap\.webp(?:\?v=[0-9a-f]+)?\1/g, `$1worldmap.webp?v=${mapHash}$1`);
+    }
+    return html;
 }
 // The viewer build in site/viewer/ has no versions on its links. Each script and style link in the
 // viewer's index.html gets a content hash. The build id in shim.js becomes the hash of that index.html, so the
