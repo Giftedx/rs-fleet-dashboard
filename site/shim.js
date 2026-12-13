@@ -206,21 +206,31 @@
         clockSynced = true;
         try { const r = await fetch0('shim.js', { method: 'HEAD', cache: 'no-store', signal: readSignal() }); clockOffset = offsetFrom(r.headers.get('date'), Date.now()); } catch { /* keep the viewer clock */ }
     }
+    let publicETag = null;
     async function readState() {
         await ready;
         let response;
+        let publicOffset = null;
         if (signedIn() && !PREVIEW) {
             await syncClock();
             response = await api(CONTROL_PATH, { accept: 'application/vnd.github.raw+json' });
         } else {
             const file = PREVIEW ? 'control.json' : 'public.json';
-            response = await fetch0(file + '?t=' + Date.now(), { cache: 'no-store', signal: readSignal() });
+            const tag = !PREVIEW && latest && publicETag;
+            response = await fetch0(file + '?t=' + Date.now(), {
+                cache: 'no-store', signal: readSignal(),
+                ...(tag ? { headers: { 'If-None-Match': tag } } : {}),
+            });
+            // A 304 confirms the previous file. Its publication time and clock offset still apply.
+            if (response.status === 304 && tag) return latest;
             if (!response.ok) throw Error(file + ' returned HTTP ' + response.status);
-            clockOffset = offsetFrom(response.headers.get('date'), Date.now());
+            publicOffset = offsetFrom(response.headers.get('date'), Date.now());
         }
         const state = await response.json();
         if (!Array.isArray(state?.bots) || !Number.isFinite(state.now)) throw Error('Invalid fleet snapshot');
         if (latest && snapshotAt(state) < snapshotAt(latest)) throw Error('Received an older fleet snapshot');
+        if (publicOffset !== null) clockOffset = publicOffset;
+        publicETag = !PREVIEW && !signedIn() ? response.headers.get('etag') : null;
         latest = state;
         return state;
     }

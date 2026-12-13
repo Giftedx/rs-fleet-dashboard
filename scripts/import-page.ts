@@ -2,7 +2,7 @@
 // (GitHub Pages serves a project at /<name>/): absolute asset paths become relative, and config.js and shim.js,
 // which replaces the local server's routes, load before anything else.
 // Usage: bun scripts/import-page.ts <folder with the page files>
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 
@@ -138,6 +138,12 @@ export function checkItemSheet(from: string, to: string) {
     }
     throw Error(`missing items.webp: run python scripts/make-items-webp.py ${source}, then import again`);
 }
+export function indexMapSquares(site: string) {
+    const dir = join(site, 'map-squares');
+    if (!existsSync(dir)) return;
+    const keys = readdirSync(dir).filter(name => /^\d{1,3}_\d{1,3}\.png$/.test(name)).sort().map(name => name.slice(0, -4));
+    writeFileSync(join(dir, 'index.json'), JSON.stringify(keys) + '\n');
+}
 export function importPage(from: string, to: string) {
     mkdirSync(to, { recursive: true });
     checkItemSheet(from, to);
@@ -150,8 +156,16 @@ export function importPage(from: string, to: string) {
     for (const dead of ['items.png', 'worldmap.png']) rmSync(join(to, dead), { force: true });
     for (const name of OPTIONAL_FILES) if (existsSync(join(from, name))) cpSync(join(from, name), join(to, name));
     for (const name of OPTIONAL_DIRS) if (existsSync(join(from, name))) cpSync(join(from, name), join(to, name), { recursive: true });
+    indexMapSquares(to);
+    // runelite-chrome.css uses these two backgrounds even when the local client omits them.
+    const backgrounds = new Map<string, Buffer>();
+    for (const name of ['invback.png', 'redstone2.png']) {
+        const target = join(to, ASSET_DIR, name);
+        if (!existsSync(join(from, ASSET_DIR, name)) && existsSync(target)) backgrounds.set(name, readFileSync(target));
+    }
     rmSync(join(to, ASSET_DIR), { recursive: true, force: true });
     cpSync(join(from, ASSET_DIR), join(to, ASSET_DIR), { recursive: true });
+    for (const [name, bytes] of backgrounds) writeFileSync(join(to, ASSET_DIR, name), bytes);
     stampViewer(to);
     writeFileSync(join(to, 'index.html'), stampVersions(readFileSync(join(to, 'index.html'), 'utf8'), to));
 }

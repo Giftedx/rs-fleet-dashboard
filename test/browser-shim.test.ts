@@ -16,6 +16,26 @@ function browser(fetch: (url: string, init?: RequestInit) => Promise<Response>) 
     return { clock, api: runInNewContext(source + '\n;globalThis', page) };
 }
 
+test('public revalidation reuses only the last valid file and keeps its original age', async () => {
+    const tags: (string | null)[] = [];
+    const { clock, api } = browser(async (_, init) => {
+        tags.push(new Headers(init?.headers).get('if-none-match'));
+        const headers = { date: new Date(clock.now).toUTCString(), etag: 'W/"one"' };
+        if (tags.length === 2) return new Response(null, { status: 304, headers });
+        if (tags.length === 3) return Response.json({ now: 1, bots: [] }, { headers: { etag: '"older"' } });
+        if (tags.length === 4) return Response.json({ now: clock.now, bots: [], revision: 2 });
+        return Response.json({ now: clock.now, bots: [], revision: 1 }, { headers });
+    });
+    const read = async () => (await api.fetch('/api/state')).json();
+    expect(await read()).toMatchObject({ revision: 1, hostedAge: 0 });
+    clock.now += 11 * minute;
+    expect(await read()).toMatchObject({ revision: 1, hostedAge: 11 * minute });
+    expect(await read()).toHaveProperty('error');
+    expect(await read()).toMatchObject({ revision: 2, hostedAge: 0 });
+    await read();
+    expect(tags).toEqual([null, 'W/"one"', 'W/"one"', 'W/"one"', null]);
+});
+
 test('imported owner-aware scripts wait for the shim before initializing, in document order', async () => {
     let finishLogin!: () => void;
     const ready = new Promise<void>(resolve => { finishLogin = resolve; });
