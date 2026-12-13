@@ -61,6 +61,11 @@ describe('import rewrite', () => {
         writeFileSync(join(to, 'items.png'), 'dead');
         writeFileSync(join(to, 'worldmap.png'), 'dead');
         writeFileSync(join(to, 'client-assets', 'skill-sailing.png'), 'post2004');
+        writeFileSync(join(to, 'client-assets', 'redstone2.png'), 'hosted');
+        writeFileSync(join(to, 'client-assets', 'invback.png'), 'inventory');
+        mkdirSync(join(from, 'map-squares'));
+        writeFileSync(join(from, 'map-squares', '51_154.png'), 'map');
+        writeFileSync(join(from, 'map-squares', 'index.json'), '["51_153"]');
         for (const f of PAGE_FILES) {
             if (f === 'index.html') writeFileSync(join(from, f), `<head></head><style>.ico{background-image:url('/items.png?v=${hashA}')}</style>`);
             else if (f === 'client-shell.js') writeFileSync(join(from, f), "  window.addEventListener('keydown',e=>{\n  },true);\n  window.atlasClient={};");
@@ -70,6 +75,10 @@ describe('import rewrite', () => {
         expect(existsSync(join(to, 'items.png'))).toBe(false);
         expect(existsSync(join(to, 'worldmap.png'))).toBe(false);
         expect(existsSync(join(to, 'client-assets', 'skill-sailing.png'))).toBe(false);
+        expect(readFileSync(join(to, 'client-assets', 'redstone2.png'), 'utf8')).toBe('hosted');
+        expect(readFileSync(join(to, 'client-assets', 'invback.png'), 'utf8')).toBe('inventory');
+        expect(JSON.parse(readFileSync(join(to, 'map-squares', 'index.json'), 'utf8'))).toEqual(['51_154']);
+        expect(rewrite('map-shell.js', "const root='/map-squares/';")).toContain("'map-squares/'");
         expect(existsSync(join(to, 'client-assets', 'skill-attack.png'))).toBe(true);
         rmSync(from, { recursive: true, force: true });
         rmSync(to, { recursive: true, force: true });
