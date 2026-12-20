@@ -157,15 +157,18 @@ export function importPage(from: string, to: string) {
     for (const name of OPTIONAL_FILES) if (existsSync(join(from, name))) cpSync(join(from, name), join(to, name));
     for (const name of OPTIONAL_DIRS) if (existsSync(join(from, name))) cpSync(join(from, name), join(to, name), { recursive: true });
     indexMapSquares(to);
-    // runelite-chrome.css uses these two backgrounds even when the local client omits them.
-    const backgrounds = new Map<string, Buffer>();
-    for (const name of ['invback.png', 'redstone2.png']) {
+    // A clean bot checkout omits these generated client assets. Keep the hosted copies until replacements arrive.
+    const hosted = new Map<string, Buffer>();
+    for (const name of [
+        'invback.png', 'redstone1.png', 'redstone2.png', 'redstone3.png', 'mapfunction.png', 'minimap-frame.png',
+        'prayeroff.png', 'prayeron.png', 'scrollbar.png', 'staticons.png', 'staticons2.png', 'RuneScape-Plain-11.ttf'
+    ]) {
         const target = join(to, ASSET_DIR, name);
-        if (!existsSync(join(from, ASSET_DIR, name)) && existsSync(target)) backgrounds.set(name, readFileSync(target));
+        if (!existsSync(join(from, ASSET_DIR, name)) && existsSync(target)) hosted.set(name, readFileSync(target));
     }
     rmSync(join(to, ASSET_DIR), { recursive: true, force: true });
     cpSync(join(from, ASSET_DIR), join(to, ASSET_DIR), { recursive: true });
-    for (const [name, bytes] of backgrounds) writeFileSync(join(to, ASSET_DIR, name), bytes);
+    for (const [name, bytes] of hosted) writeFileSync(join(to, ASSET_DIR, name), bytes);
     stampViewer(to);
     writeFileSync(join(to, 'index.html'), stampVersions(readFileSync(join(to, 'index.html'), 'utf8'), to));
 }
