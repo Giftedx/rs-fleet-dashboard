@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 export const SKILLS = ['Attack', 'Defence', 'Strength', 'Hitpoints', 'Ranged', 'Prayer', 'Magic', 'Cooking', 'Woodcutting', 'Fletching', 'Fishing', 'Firemaking', 'Crafting', 'Smithing', 'Mining', 'Herblore', 'Agility', 'Thieving', 'Slayer', 'Stat19', 'Runecraft'];
-const BOARDS = ['Overall', ...SKILLS.filter(s => !s.startsWith('Stat'))];
+export const BOARDS = ['Overall', ...SKILLS.filter(s => !s.startsWith('Stat')), 'Quest Points'];
 
 type Demo = { name: string; role: string; goal: string; skill: string; level: number; x: number; z: number; items: [number, string, number][]; online: boolean };
 const DEMO: Demo[] = [
@@ -54,14 +54,14 @@ export function makeDemo(now: number) {
     const rival = (board: string, rank: number) => ({ rank, name: `Rival${rank}`, level: board === 'Overall' ? 1500 - rank * 20 : 99 - rank, ticks: 30_000 + rank * 1_500, fleet: false, online: false, x: null, z: null });
     return {
         now, snapshotAt: new Date(now).toISOString(), pageVersion: 1, hosted: { at: now, kind: 'public' },
-        world: { players: online.length + 12, tick: 120_000, tickAt: now - 200, tickMs: 600, connected: true, rev: 289 }, worldPlayers: online.length + 12,
+        world: { players: online.length + 12, tick: 120_000, tickAt: now - 200, tickMs: 400, connected: true, rev: 289 }, worldPlayers: online.length + 12,
         map: { x0: 2368, z0: 2880, w: 560, h: 416, scale: 2, ready: false },
         // Everyone in the world: [name, x, z, level, combat].
         roster: [...online.map(b => [b.name, b.pos.x, b.pos.z, 0, b.combat]), ...Array.from({ length: 12 }, (_, i) => [`Player${i + 1}`, 3200 + i * 7, 3210 + i * 11, 0, 3 + i * 8])],
         bots,
         boards: BOARDS.map((board, k) => {
             const best = bots.flatMap(b => b.ranks.filter(r => r.board === board).map(r => ({ ...r, name: b.name }))).sort((a, b) => a.rank - b.rank)[0] ?? null;
-            const top = { name: 'Rival1', level: board === 'Overall' ? 1480 : 98, time: `${1 + k % 4}h 12m`, ticks: 31_500, live: true, at: now - 2 * minute };
+            const top = { name: 'Rival1', level: board === 'Overall' ? 1480 : board === 'Quest Points' ? 147 : 98, time: `${1 + k % 4}h 12m`, ticks: 31_500, live: true, at: now - 2 * minute };
             return { board, kind: 'skill', top, best, gap: best ? { kind: 'level', ahead: false, text: `-${top.level - best.level} lvl`, close: best.level / top.level } : null };
         }),
         rivals: BOARDS.slice(0, 3).map(board => ({ board, at: now - 2 * minute, ours: null, rows: [1, 2, 3, 4, 5].map(r => rival(board, r)) })),

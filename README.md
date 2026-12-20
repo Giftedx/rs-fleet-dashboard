@@ -15,7 +15,7 @@ The page shows:
 
 <img src="docs/demo.png" alt="The dashboard with six demo bots: the world map, the minimap, the inventory, the chat box and the Fleet panel">
 
-**Live example:** [giftedx.github.io/rs-fleet-command](https://giftedx.github.io/rs-fleet-command/) shows a fleet of bots on the rs-sdk demo world.
+Run `bun run demo` for a local preview with sample data.
 
 This is an independent project. It is not the RuneLite client. It is not affiliated with RuneLite or with Jagex.
 
