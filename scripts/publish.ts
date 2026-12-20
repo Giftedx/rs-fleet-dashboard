@@ -96,10 +96,10 @@ export class Roster {
     }
 }
 
-export type Known = { rows: RankRow[]; at: number; seen?: { x: number; z: number; level: number; combat: number; at: number }; first: number };
+export type Known = { rows: RankRow[]; at: number; seen?: { x: number; z: number; level: number; combat: number; at: number }; first: number; ironman?: { ironman: boolean; reason: string; pvpXp?: number; shopAdvantageGp?: number } };
 export type World = { players: number; tick: number; tickAt: number; tickMs: number; connected: boolean; rev: number };
 /** public.json from what the two sources gave. `tops` is the first rows of each board page. */
-export function buildState(now: number, server: string, names: string[], roster: RosterRow[], known: Map<string, Known>, tops: Map<string, TopRow[]>, world: World) {
+export function buildState(now: number, server: string, names: string[], roster: RosterRow[], known: Map<string, Known>, tops: Map<string, TopRow[]>, world: World, ironmanTops: Map<string, TopRow[]> = new Map()) {
     const online = new Map(roster.map(r => [r[1].toLowerCase(), r]));
     const ours = new Set(names.map(n => n.toLowerCase()));
     const bots = names.map(name => {
@@ -113,6 +113,7 @@ export function buildState(now: number, server: string, names: string[], roster:
             hp: { now: hitpoints, max: hitpoints }, combat: row?.[5] ?? seen?.combat ?? 3,
             skills: SKILLS.filter(skill => !skill.startsWith('Stat')).map(skill => ({ name: skill, level: skill === 'Hitpoints' ? hitpoints : level(skill), currentLevel: skill === 'Hitpoints' ? hitpoints : level(skill), xp: 0 })),
             quests: [], questsAt: null, equipment: [], equipmentObserved: false, inventory: [],
+            ...(k?.ironman ? { ironman: k.ironman } : {}),
             ranks: (k?.rows ?? []).map(r => ({ ...r, delta: 0, since: null, hist: [r.rank] })), ranksAt: k?.at ?? null,
             role: 'bot', goal: '', currentGoal: '', goalSkill: null, goalLevel: null, goalNow: null, goalXp: null,
             xpPerTick: 0, xpPerHour: 0, xpLeft: 0, eta: '', rateSkill: null, spark: [], uptime: row ? now - (k?.first ?? now) : 0,
@@ -131,11 +132,19 @@ export function buildState(now: number, server: string, names: string[], roster:
         board, at: now, ours: boards.find(b => b.board === board)?.best ?? null,
         rows: tops.get(board)!.slice(0, 10).map(r => { const on = online.get(r.name.toLowerCase()); return { rank: r.rank, name: r.name, level: r.level, ticks: r.ticks, fleet: ours.has(r.name.toLowerCase()), online: !!on, x: on?.[2] ?? null, z: on?.[3] ?? null }; }),
     }));
+    const ironmanRivals = BOARDS.filter(board => ironmanTops.has(board)).map(board => {
+        const list = ironmanTops.get(board)!.slice(0, 10);
+        const bestIm = list.find(r => ours.has(r.name.toLowerCase()));
+        return {
+            board, at: now, ours: bestIm ? { rank: bestIm.rank, name: bestIm.name } : null,
+            rows: list.map(r => { const on = online.get(r.name.toLowerCase()); return { rank: r.rank, name: r.name, level: r.level, ticks: r.ticks, fleet: ours.has(r.name.toLowerCase()), online: !!on, x: on?.[2] ?? null, z: on?.[3] ?? null }; }),
+        };
+    });
     return {
         now, snapshotAt: new Date(now).toISOString(), pageVersion: 1, hosted: { at: now, kind: 'public' },
         world: { ...world, players: roster.length }, worldPlayers: roster.length,
         map: { x0: 2368, z0: 2880, w: 640, h: 416, scale: 2, ready: false },
-        roster: roster.map(r => [r[1], r[2], r[3], r[4], r[5]]), bots, boards, rivals,
+        roster: roster.map(r => [r[1], r[2], r[3], r[4], r[5]]), bots, boards, rivals, ironmanRivals,
         liveTops: tops.size, liveTopsAt: now, lookups: {}, contention: [], farms: [], icons: {}, results: [], events: [], alerts: [],
         economy: { farmers: [], goldPerTick: 0, itemExamine: {}, itemValues: {}, pricesAt: null, supplies: [], trend: [] },
         coordination: { agents: [], available: false, counts: { running: 0, pending: 0, succeeded: 0, failed: 0 }, fresh: false, paused: false, tasks: [] },
@@ -150,7 +159,7 @@ if (import.meta.main) {
     const server = arg('server', 'rs-sdk-demo.fly.dev'), out = resolve(arg('out', join(import.meta.dir, '..', 'demo')));
     const every = Math.max(15, Number(arg('every', '60')) || 60) * 1000, once = process.argv.includes('--once'), ironman = process.argv.includes('--ironman'), HISCORE_MS = 10 * 60_000;
     const imQuery = ironman ? '&ironman=1' : '';
-    const roster = new Roster(), known = new Map<string, Known>(), tops = new Map<string, TopRow[]>();
+    const roster = new Roster(), known = new Map<string, Known>(), tops = new Map<string, TopRow[]>(), ironmanTops = new Map<string, TopRow[]>();
     const world: World = { players: 0, tick: 0, tickAt: 0, tickMs: 400, connected: false, rev: 0 };
     let firstFrame!: () => void; const hasRoster = new Promise<void>(done => { firstFrame = done; });
     const page = async (path: string) => { const r = await fetch(gameDialAddress(`https://${server}${path}`), { signal: AbortSignal.timeout(15_000) }); if (!r.ok) throw Error(`${path} returned HTTP ${r.status}`); return r.text(); };
@@ -192,6 +201,10 @@ if (import.meta.main) {
             known.set(key, k);
             if (now - k.at < HISCORE_MS) continue;
             try {
+                const im = apiIronmanStatus(await jsonGet(`/api/ironman/${encodeURIComponent(key)}?profile=main`));
+                if (im) k.ironman = im;
+            } catch { /* optional ironman badge */ }
+            try {
                 const rows: RankRow[] = [];
                 for (const board of BOARDS) {
                     const row = apiPlayerRow(board, await jsonGet(`/api/hiscores?category=${category(board)}&profile=main${imQuery}&limit=1&player=${encodeURIComponent(key)}`));
@@ -209,6 +222,7 @@ if (import.meta.main) {
             catch {
                 try { tops.set(board, boardRows(await page(`/hiscores?category=${category(board)}&profile=main${imQuery}`)).slice(0, 10)); } catch (error) { console.error(`board ${board}: ${(error as Error).message}`); }
             }
+            try { ironmanTops.set(board, apiBoardRows(await jsonGet(`/api/hiscores?category=${category(board)}&profile=main&ironman=1&limit=10`)).slice(0, 10)); } catch { /* optional */ }
         }
         topsAt = now;
     }
@@ -217,7 +231,7 @@ if (import.meta.main) {
         await readHiscores(now);
         const rows = [...roster.rows.values()];
         for (const r of rows) { const k = known.get(r[1].toLowerCase()); if (k) k.seen = { x: r[2], z: r[3], level: r[4], combat: r[5], at: now }; }
-        const state = buildState(now, server, names, rows, known, tops, world);
+        const state = buildState(now, server, names, rows, known, tops, world, ironmanTops);
         mkdirSync(out, { recursive: true });
         // The page must never read half a file: write beside it, then rename.
         writeFileSync(join(out, 'public.json.tmp'), JSON.stringify(state));
