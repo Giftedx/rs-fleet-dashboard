@@ -90,6 +90,18 @@ describe('import rewrite', () => {
         rmSync(from, { recursive: true, force: true });
         rmSync(to, { recursive: true, force: true });
     });
+    test('importPage preserves existing client-assets when source asset dir is missing', () => {
+        const from = mkdtempSync(join(tmpdir(), 'imp-miss-from-')), to = mkdtempSync(join(tmpdir(), 'imp-miss-to-'));
+        mkdirSync(join(to, 'client-assets'), { recursive: true });
+        writeFileSync(join(to, 'client-assets', 'keep.png'), 'keep');
+        for (const f of PAGE_FILES) {
+            writeFileSync(join(from, f), f === 'client-shell.js' ? "  window.addEventListener('keydown',e=>{\n  },true);\n  window.atlasClient={};" : f);
+        }
+        expect(() => importPage(from, to)).toThrow('missing');
+        expect(readFileSync(join(to, 'client-assets', 'keep.png'), 'utf8')).toBe('keep');
+        rmSync(from, { recursive: true, force: true });
+        rmSync(to, { recursive: true, force: true });
+    });
     test('script, style, and worldmap links carry a content hash that changes with the file', () => {
         const dir = mkdtempSync(join(tmpdir(), 'stamp-'));
         writeFileSync(join(dir, 'shim.js'), 'a\n');

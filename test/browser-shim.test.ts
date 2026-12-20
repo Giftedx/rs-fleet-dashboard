@@ -515,3 +515,47 @@ test('fetchLivePlayerLookup returns formatted time, bounds concurrency to 6, and
     expect(maxActive).toBeLessThanOrEqual(6);
     expect(maxActive).toBeGreaterThan(1);
 });
+
+test('fetchLivePlayerLookup uses per-request abort signals, deduplicates in-flight lookups, and caches hiscores without stale presence', async () => {
+    const signals = new Set<AbortSignal>();
+    let ironmanCalls = 0, hiscoreCalls = 0;
+    const { clock, api } = browser(async (url, init) => {
+        if (url.includes('/api/ironman/')) {
+            ironmanCalls++;
+            if (init?.signal) signals.add(init.signal);
+            await new Promise(resolve => setTimeout(resolve, 10));
+            return Response.json({ ironman: true, reason: 'none' });
+        }
+        if (url.includes('/api/hiscores')) {
+            hiscoreCalls++;
+            if (init?.signal) signals.add(init.signal);
+            if (url.includes('category=0&')) return Response.json({ player: { rank: 2, level: 1200, playtime: 9150 } });
+            return Response.json({});
+        }
+        return Response.json({ now: clock.now, hosted: { at: clock.now }, bots: [] });
+    });
+    const [r1, r2] = await Promise.all([api.fetch('/api/player?name=DemoIron'), api.fetch('/api/player?name=demoiron')]);
+    const [j1, j2] = await Promise.all([r1.json(), r2.json()]);
+    expect(ironmanCalls).toBe(1);
+    expect(hiscoreCalls).toBe(22);
+    expect(signals.size).toBe(23);
+    expect(j1.rows).toEqual([{ board: 'Overall', rank: 2, level: 1200, ticks: 9150, time: '1h 1m 00s' }]);
+    expect(j2.rows).toEqual(j1.rows);
+
+    clock.now += 15_000;
+    await api.fetch('/api/player?name=DemoIron');
+    expect(ironmanCalls).toBe(1);
+    expect(hiscoreCalls).toBe(22);
+
+    clock.now += 61_000;
+    await api.fetch('/api/player?name=DemoIron');
+    expect(ironmanCalls).toBe(2);
+    expect(hiscoreCalls).toBe(44);
+});
+
+test('toBase64 handles large payloads without stack overflow', () => {
+    const api = runInNewContext(source + '\n;globalThis', { URLSearchParams, TextEncoder, btoa });
+    const big = 'A'.repeat(200_000);
+    const encoded = api.FleetShim.toBase64(big);
+    expect(Buffer.from(encoded, 'base64').toString('utf8')).toBe(big);
+});

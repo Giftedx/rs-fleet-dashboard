@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { apiBoardRows, apiIronmanStatus, apiPlayerRow, BOARDS, boardRows, buildState, category, fetchPlayerBoardRows, gameDialAddress, mapPool, playerRows, Roster, type Known, type RosterRow, type TopRow } from '../scripts/publish';
+import { apiBoardRows, apiIronmanStatus, apiPlayerRow, BOARDS, boardRows, buildState, category, fetchPlayerBoardRows, fetchWithRetry, gameDialAddress, mapPool, mergePlayerBoardRows, playerRows, Roster, writeJsonAtomic, type Known, type RosterRow, type TopRow } from '../scripts/publish';
+import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const span = (ticks: string, time: string) => `<span title="${ticks} ticks normalized to 400 ms per tick">${time}</span>`;
 const PLAYER_PAGE = `<table><tr><td>Skill</td><td>Rank</td><td>Level</td><td>Time</td></tr>
@@ -120,9 +123,45 @@ describe('the published state', () => {
             return { board, rank: 4, level: 1500, time: '10h 00m 00s' };
         }, 2);
         expect(res.succeeded).toBe(2);
+        expect(res.failedBoards).toEqual(['Attack']);
         expect(res.rows).toEqual([{ board: 'Overall', rank: 4, level: 1500, time: '10h 00m 00s' }]);
+        const merged = mergePlayerBoardRows(
+            [
+                { board: 'Overall', rank: 5, level: 1490, time: '9h 50m 00s' },
+                { board: 'Attack', rank: 10, level: 80, time: '4h 00m 00s' },
+                { board: 'Mining', rank: 3, level: 99, time: '2h 00m 00s' },
+            ],
+            res.rows,
+            res.failedBoards,
+        );
+        expect(merged).toEqual([
+            { board: 'Attack', rank: 10, level: 80, time: '4h 00m 00s' },
+            { board: 'Overall', rank: 4, level: 1500, time: '10h 00m 00s' },
+        ]);
         const allFailed = await fetchPlayerBoardRows(['Overall', 'Attack'], async () => { throw Error('offline'); }, 2);
-        expect(allFailed).toEqual({ rows: [], succeeded: 0 });
+        expect(allFailed).toEqual({ rows: [], succeeded: 0, failedBoards: ['Overall', 'Attack'] });
+    });
+    test('fetchWithRetry retries once on transient 429/5xx respecting Retry-After cap, and writeJsonAtomic writes cleanly', async () => {
+        let calls = 0;
+        const delays: number[] = [];
+        const res = await fetchWithRetry('https://example.test/api', {}, async () => {
+            calls++;
+            if (calls === 1) return new Response('busy', { status: 429, headers: { 'retry-after': '12' } });
+            return Response.json({ ok: true });
+        }, async ms => { delays.push(ms); });
+        expect(calls).toBe(2);
+        expect(delays).toEqual([3_000]);
+        expect(await res.json()).toEqual({ ok: true });
+
+        const dir = mkdtempSync(join(tmpdir(), 'pub-atomic-'));
+        try {
+            const target = join(dir, 'public.json');
+            writeJsonAtomic(target, { ok: 1 });
+            expect(JSON.parse(readFileSync(target, 'utf8'))).toEqual({ ok: 1 });
+            expect(existsSync(target + '.tmp')).toBe(false);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
     });
     test('mapPool preserves order, enforces concurrency cap, and handles empty input', async () => {
         expect(await mapPool([], 4, async () => 1)).toEqual([]);

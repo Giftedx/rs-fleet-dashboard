@@ -3,7 +3,7 @@
 // It knows nothing of inventories, worn items, quests or XP: a publisher that reads your bots can add those
 // (docs/data-format.md).
 // Usage: bun scripts/publish.ts --names Alice,Bob [--server rs-sdk-demo.fly.dev] [--out demo] [--every 60] [--once]
-import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { BOARDS, SKILLS } from './make-demo';
 
@@ -146,10 +146,17 @@ export function buildState(now: number, server: string, names: string[], roster:
     }));
     const ironmanRivals = BOARDS.filter(board => ironmanTops.has(board)).map(board => {
         const list = ironmanTops.get(board)!.slice(0, 10);
-        const bestIm = list.find(r => ours.has(r.name.toLowerCase()));
+        let bestIm: TopRow | undefined;
+        const rows = list.map(r => {
+            const lower = r.name.toLowerCase();
+            const fleet = ours.has(lower);
+            if (!bestIm && fleet) bestIm = r;
+            const on = online.get(lower);
+            return { rank: r.rank, name: r.name, level: r.level, ticks: r.ticks, fleet, online: !!on, x: on?.[2] ?? null, z: on?.[3] ?? null };
+        });
         return {
             board, at: now, ours: bestIm ? { rank: bestIm.rank, name: bestIm.name, level: bestIm.level, ticks: bestIm.ticks } : null,
-            rows: list.map(r => { const on = online.get(r.name.toLowerCase()); return { rank: r.rank, name: r.name, level: r.level, ticks: r.ticks, fleet: ours.has(r.name.toLowerCase()), online: !!on, x: on?.[2] ?? null, z: on?.[3] ?? null }; }),
+            rows,
         };
     });
     return {
@@ -160,7 +167,7 @@ export function buildState(now: number, server: string, names: string[], roster:
         liveTops: tops.size, liveTopsAt: now, lookups: {}, contention: [], farms: [], icons: {}, results: [], events: [], alerts: [],
         economy: { farmers: [], goldPerTick: 0, itemExamine: {}, itemValues: {}, pricesAt: null, supplies: [], trend: [] },
         coordination: { agents: [], available: false, counts: { running: 0, pending: 0, succeeded: 0, failed: 0 }, fresh: false, paused: false, tasks: [] },
-        fleetSides: { at: now, sides: [{ side: 'fleet', at: now, late: false, accounts: bots.map(b => ({ name: b.name, at: b.at, total: b.skills.reduce((a, s) => s.name.startsWith('Stat') ? a : a + s.level, 0) })) }] },
+        fleetSides: { at: now, sides: [{ side: 'fleet', at: now, late: false, accounts: bots.map(b => ({ name: b.name, at: b.at, total: b.skills.reduce((a, s) => a + s.level, 0) })) }] },
     };
 }
 
@@ -178,27 +185,61 @@ export async function mapPool<T, R>(items: readonly T[], concurrency: number, fn
     return results;
 }
 
+export function mergePlayerBoardRows(prev: readonly RankRow[], next: readonly RankRow[], failedBoards: readonly string[]): RankRow[] {
+    if (!failedBoards.length) return [...next];
+    const failed = new Set(failedBoards);
+    const byBoard = new Map<string, RankRow>();
+    for (const row of prev) if (failed.has(row.board)) byBoard.set(row.board, row);
+    for (const row of next) byBoard.set(row.board, row);
+    return [...byBoard.values()];
+}
+
+const RETRYABLE_STATUS = new Set([429, 502, 503, 504]);
+export async function fetchWithRetry(url: string, init: RequestInit = {}, fetchImpl: (url: string, init?: RequestInit) => Promise<Response> = fetch, sleep: (ms: number) => Promise<void> = ms => Bun.sleep(ms)): Promise<Response> {
+    for (let attempt = 0; ; attempt++) {
+        const res = await fetchImpl(url, init);
+        if (attempt > 0 || !RETRYABLE_STATUS.has(res.status)) return res;
+        const retryAfter = Number(res.headers.get('retry-after'));
+        const delayMs = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(3_000, retryAfter * 1000) : 250;
+        await sleep(delayMs);
+    }
+}
+
+export function writeJsonAtomic(filePath: string, data: unknown): void {
+    const tmp = `${filePath}.tmp`;
+    try {
+        writeFileSync(tmp, JSON.stringify(data));
+        renameSync(tmp, filePath);
+    } catch (error) {
+        try { rmSync(tmp, { force: true }); } catch { /* ignore cleanup error */ }
+        throw error;
+    }
+}
+
 export async function fetchPlayerBoardRows(
     boards: readonly string[],
     fetchBoard: (board: string) => Promise<RankRow | null>,
     concurrency = 6,
-): Promise<{ rows: RankRow[]; succeeded: number }> {
+): Promise<{ rows: RankRow[]; succeeded: number; failedBoards: string[] }> {
     const outcomes = await mapPool(boards, concurrency, async board => {
         try {
-            return { ok: true, row: await fetchBoard(board) };
+            return { ok: true as const, board, row: await fetchBoard(board) };
         } catch {
-            return { ok: false, row: null };
+            return { ok: false as const, board, row: null };
         }
     });
     const rows: RankRow[] = [];
+    const failedBoards: string[] = [];
     let succeeded = 0;
     for (const o of outcomes) {
         if (o.ok) {
             succeeded++;
             if (o.row) rows.push(o.row);
+        } else {
+            failedBoards.push(o.board);
         }
     }
-    return { rows, succeeded };
+    return { rows, succeeded, failedBoards };
 }
 
 if (import.meta.main) {
@@ -211,7 +252,7 @@ if (import.meta.main) {
     const roster = new Roster(), known = new Map<string, Known>(), tops = new Map<string, TopRow[]>(), ironmanTops = new Map<string, TopRow[]>();
     const world: World = { players: 0, tick: 0, tickAt: 0, tickMs: 400, connected: false, rev: 0 };
     let firstFrame!: () => void; const hasRoster = new Promise<void>(done => { firstFrame = done; });
-    const page = async (path: string) => { const r = await fetch(gameDialAddress(`https://${server}${path}`), { signal: AbortSignal.timeout(15_000) }); if (!r.ok) throw Error(`${path} returned HTTP ${r.status}`); return r.text(); };
+    const page = async (path: string) => { const r = await fetchWithRetry(gameDialAddress(`https://${server}${path}`), { signal: AbortSignal.timeout(15_000) }); if (!r.ok) throw Error(`${path} returned HTTP ${r.status}`); return r.text(); };
 
     let activeWs: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -243,7 +284,7 @@ if (import.meta.main) {
         return ws;
     }
     let topsAt = 0;
-    const jsonGet = async (path: string) => { const r = await fetch(gameDialAddress(`https://${server}${path}`), { signal: AbortSignal.timeout(15_000) }); if (!r.ok) throw Error(`${path} returned HTTP ${r.status}`); return r.json(); };
+    const jsonGet = async (path: string) => { const r = await fetchWithRetry(gameDialAddress(`https://${server}${path}`), { signal: AbortSignal.timeout(15_000) }); if (!r.ok) throw Error(`${path} returned HTTP ${r.status}`); return r.json(); };
     async function readHiscores(now: number) {
         for (const name of names) {
             const key = name.toLowerCase(), k = known.get(key) ?? { rows: [], at: 0, first: now };
@@ -253,30 +294,48 @@ if (import.meta.main) {
                 const im = apiIronmanStatus(await jsonGet(`/api/ironman/${encodeURIComponent(key)}?profile=main`));
                 if (im) k.ironman = im;
             } catch { /* optional ironman badge */ }
-            const { rows, succeeded } = await fetchPlayerBoardRows(BOARDS, async board =>
+            const { rows, succeeded, failedBoards } = await fetchPlayerBoardRows(BOARDS, async board =>
                 apiPlayerRow(board, await jsonGet(`/api/hiscores?category=${category(board)}&profile=main${imQuery}&limit=1&player=${encodeURIComponent(key)}`)),
             );
             if (succeeded > 0) {
-                k.rows = rows;
-                k.at = now;
+                k.rows = mergePlayerBoardRows(k.rows, rows, failedBoards);
+                if (!failedBoards.length) k.at = now;
             } else {
                 try { k.rows = playerRows(await page(`/hiscores/player/${encodeURIComponent(key)}?profile=main${imQuery}`)); k.at = now; } catch (error) { console.error(`hiscores of ${name}: ${(error as Error).message}`); }
             }
         }
         if (tops.size && now - topsAt < HISCORE_MS) return;
+        let allBoardsOk = true;
         await mapPool(BOARDS, 6, async board => {
-            try { tops.set(board, apiBoardRows(await jsonGet(`/api/hiscores?category=${category(board)}&profile=main${imQuery}&limit=10`)).slice(0, 10)); }
-            catch {
-                try { tops.set(board, boardRows(await page(`/hiscores?category=${category(board)}&profile=main${imQuery}`)).slice(0, 10)); } catch (error) { console.error(`board ${board}: ${(error as Error).message}`); }
+            let loaded = false;
+            try {
+                const apiRows = apiBoardRows(await jsonGet(`/api/hiscores?category=${category(board)}&profile=main${imQuery}&limit=10`)).slice(0, 10);
+                if (apiRows.length) {
+                    tops.set(board, apiRows);
+                    loaded = true;
+                }
+            } catch { /* fall back to HTML board page */ }
+            if (!loaded) {
+                try {
+                    const htmlRows = boardRows(await page(`/hiscores?category=${category(board)}&profile=main${imQuery}`)).slice(0, 10);
+                    if (htmlRows.length || !tops.has(board)) tops.set(board, htmlRows);
+                    loaded = true;
+                } catch (error) {
+                    console.error(`board ${board}: ${(error as Error).message}`);
+                }
             }
+            if (!loaded) allBoardsOk = false;
             if (ironman) {
                 const same = tops.get(board);
-                if (same) ironmanTops.set(board, same);
+                if (same?.length) ironmanTops.set(board, same);
             } else {
-                try { ironmanTops.set(board, apiBoardRows(await jsonGet(`/api/hiscores?category=${category(board)}&profile=main&ironman=1&limit=10`)).slice(0, 10)); } catch { /* optional */ }
+                try {
+                    const imRows = apiBoardRows(await jsonGet(`/api/hiscores?category=${category(board)}&profile=main&ironman=1&limit=10`)).slice(0, 10);
+                    if (imRows.length) ironmanTops.set(board, imRows);
+                } catch { /* optional */ }
             }
         });
-        topsAt = now;
+        if (allBoardsOk) topsAt = now;
     }
     async function cycle() {
         const now = Date.now();
@@ -286,8 +345,7 @@ if (import.meta.main) {
         const state = buildState(now, server, names, rows, known, tops, world, ironmanTops);
         mkdirSync(out, { recursive: true });
         // The page must never read half a file: write beside it, then rename.
-        writeFileSync(join(out, 'public.json.tmp'), JSON.stringify(state));
-        renameSync(join(out, 'public.json.tmp'), join(out, 'public.json'));
+        writeJsonAtomic(join(out, 'public.json'), state);
         console.log(`${new Date(now).toISOString()} ${state.bots.filter(b => b.inWorld).length}/${names.length} bots online, ${rows.length} players in the world, ${tops.size} boards -> ${join(out, 'public.json')}`);
     }
     const ws = connect();
