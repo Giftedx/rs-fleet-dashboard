@@ -63,6 +63,9 @@ describe('import rewrite', () => {
         writeFileSync(join(to, 'client-assets', 'skill-sailing.png'), 'post2004');
         writeFileSync(join(to, 'client-assets', 'redstone2.png'), 'hosted');
         writeFileSync(join(to, 'client-assets', 'invback.png'), 'inventory');
+        const generated = ['RuneScape-Plain-11.ttf', 'mapfunction.png', 'minimap-frame.png', 'prayeroff.png', 'prayeron.png',
+            'redstone1.png', 'redstone3.png', 'scrollbar.png', 'staticons.png', 'staticons2.png'];
+        for (const name of generated) writeFileSync(join(to, 'client-assets', name), name);
         mkdirSync(join(from, 'map-squares'));
         writeFileSync(join(from, 'map-squares', '51_154.png'), 'map');
         writeFileSync(join(from, 'map-squares', 'index.json'), '["51_153"]');
@@ -77,6 +80,10 @@ describe('import rewrite', () => {
         expect(existsSync(join(to, 'client-assets', 'skill-sailing.png'))).toBe(false);
         expect(readFileSync(join(to, 'client-assets', 'redstone2.png'), 'utf8')).toBe('hosted');
         expect(readFileSync(join(to, 'client-assets', 'invback.png'), 'utf8')).toBe('inventory');
+        for (const name of generated) expect(readFileSync(join(to, 'client-assets', name), 'utf8')).toBe(name);
+        writeFileSync(join(from, 'client-assets', 'prayeron.png'), 'replacement');
+        importPage(from, to);
+        expect(readFileSync(join(to, 'client-assets', 'prayeron.png'), 'utf8')).toBe('replacement');
         expect(JSON.parse(readFileSync(join(to, 'map-squares', 'index.json'), 'utf8'))).toEqual(['51_154']);
         expect(rewrite('map-shell.js', "const root='/map-squares/';")).toContain("'map-squares/'");
         expect(existsSync(join(to, 'client-assets', 'skill-attack.png'))).toBe(true);
