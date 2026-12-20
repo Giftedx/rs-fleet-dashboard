@@ -1,9 +1,12 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { checkItemSheet, importPage, PAGE_FILES, rewrite, stampVersions, stampViewer } from '../scripts/import-page';
+
+const work = mkdtempSync(join(tmpdir(), 'import-page-test-'));
+afterAll(() => rmSync(work, { recursive: true, force: true }));
 
 describe('import rewrite', () => {
     test('absolute page paths become relative and the settings and the shim load first', () => {
@@ -30,7 +33,9 @@ describe('import rewrite', () => {
         expect(out).not.toContain("items.png");
     });
     test('a changed item sheet stops the import until its WebP is rebuilt, and rebuild unblocks re-import immediately', () => {
-        const from = mkdtempSync(join(tmpdir(), 'sheet-from-')), to = mkdtempSync(join(tmpdir(), 'sheet-to-'));
+        const from = join(work, 'sheet-from'), to = join(work, 'sheet-to');
+        mkdirSync(from, { recursive: true });
+        mkdirSync(to, { recursive: true });
         writeFileSync(join(from, 'items.png'), 'a');
         writeFileSync(join(to, 'items.webp'), 'webp');
         expect(() => checkItemSheet(from, to)).toThrow('items.png changed');
@@ -46,11 +51,9 @@ describe('import rewrite', () => {
         expect(() => checkItemSheet(from, to)).not.toThrow();
         writeFileSync(join(from, 'items.png'), 'c');
         expect(() => checkItemSheet(from, to)).toThrow('items.png changed');
-        rmSync(from, { recursive: true });
-        rmSync(to, { recursive: true });
     });
     test('importPage omits dead PNG duplicates and removes stale client-assets', () => {
-        const from = mkdtempSync(join(tmpdir(), 'imp-from-')), to = mkdtempSync(join(tmpdir(), 'imp-to-'));
+        const from = join(work, 'imp-from'), to = join(work, 'imp-to');
         mkdirSync(join(from, 'client-assets'), { recursive: true });
         mkdirSync(join(to, 'client-assets'), { recursive: true });
         writeFileSync(join(from, 'items.png'), 'a');
@@ -87,11 +90,10 @@ describe('import rewrite', () => {
         expect(JSON.parse(readFileSync(join(to, 'map-squares', 'index.json'), 'utf8'))).toEqual(['51_154']);
         expect(rewrite('map-shell.js', "const root='/map-squares/';")).toContain("'map-squares/'");
         expect(existsSync(join(to, 'client-assets', 'skill-attack.png'))).toBe(true);
-        rmSync(from, { recursive: true, force: true });
-        rmSync(to, { recursive: true, force: true });
     });
     test('importPage preserves existing client-assets when source asset dir is missing', () => {
-        const from = mkdtempSync(join(tmpdir(), 'imp-miss-from-')), to = mkdtempSync(join(tmpdir(), 'imp-miss-to-'));
+        const from = join(work, 'imp-miss-from'), to = join(work, 'imp-miss-to');
+        mkdirSync(from, { recursive: true });
         mkdirSync(join(to, 'client-assets'), { recursive: true });
         writeFileSync(join(to, 'client-assets', 'keep.png'), 'keep');
         for (const f of PAGE_FILES) {
@@ -99,11 +101,10 @@ describe('import rewrite', () => {
         }
         expect(() => importPage(from, to)).toThrow('missing');
         expect(readFileSync(join(to, 'client-assets', 'keep.png'), 'utf8')).toBe('keep');
-        rmSync(from, { recursive: true, force: true });
-        rmSync(to, { recursive: true, force: true });
     });
     test('script, style, and worldmap links carry a content hash that changes with the file', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'stamp-'));
+        const dir = join(work, 'stamp');
+        mkdirSync(dir, { recursive: true });
         writeFileSync(join(dir, 'shim.js'), 'a\n');
         writeFileSync(join(dir, 'client-shell.css'), 'b');
         writeFileSync(join(dir, 'worldmap.webp'), Buffer.from([1, 2, 3, 4]));
@@ -121,10 +122,9 @@ describe('import rewrite', () => {
         expect(two).not.toBe(one);
         expect(two.match(/shim\.js\?v=[0-9a-f]{10}/g)).toHaveLength(1);
         expect(two.match(/worldmap\.webp\?v=[0-9a-f]{10}/g)).toHaveLength(1);
-        rmSync(dir, { recursive: true, force: true });
     });
     test('viewer links carry content hashes and the build id in the shim follows the viewer files', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'viewer-'));
+        const dir = join(work, 'viewer');
         mkdirSync(join(dir, 'viewer', 'static', 'js'), { recursive: true });
         writeFileSync(join(dir, 'viewer', 'bridge.js'), 'bridge');
         writeFileSync(join(dir, 'viewer', 'client-viewer.css'), 'style');
@@ -148,7 +148,6 @@ describe('import rewrite', () => {
         expect(build()).not.toBe(first);
         writeFileSync(join(dir, 'shim.js'), 'no id');
         expect(() => stampViewer(dir)).toThrow('shim.js has no viewer build id');
-        rmSync(dir, { recursive: true, force: true });
     });
 });
 

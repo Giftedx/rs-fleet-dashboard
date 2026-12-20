@@ -4,9 +4,10 @@ import { runInNewContext } from 'node:vm';
 import { rewrite } from '../scripts/import-page';
 
 const source = readFileSync(new URL('../site/shim.js', import.meta.url), 'utf8');
+const siteHtml = readFileSync(new URL('../site/index.html', import.meta.url), 'utf8');
 
 test('the camera resumes a selected account across space and underscore spellings', () => {
-    const html = readFileSync(new URL('../site/index.html', import.meta.url), 'utf8');
+    const html = siteHtml;
     const code = html.slice(html.indexOf('function liveRosterIn('), html.indexOf('window.atlasRosterIn='));
     for (const [sel, name] of [['Demo Bot', 'Demo Bot'], ['Demo_Bot', 'demo bot'], ['Demo Bot', 'DEMO_BOT'], ['Demo Bot', 'demo\u00a0bot']]) {
         const window = {atlasFreeCamera:true, atlasFreeFor:sel};
@@ -20,7 +21,7 @@ test('the camera resumes a selected account across space and underscore spelling
 });
 
 test('the page escapes both attribute quotes and resolves custom task labels by filename', () => {
-    const html = readFileSync(new URL('../site/index.html', import.meta.url), 'utf8');
+    const html = siteHtml;
     const escapeLine = html.split('\n').find(line => line.includes('E_MAP='))!;
     const label = html.slice(html.indexOf('function operationPhase('), html.indexOf('const mainRow='));
     const window = { FLEET_CONFIG: { taskLabels: { 'sample.ts': 'Sample job' } } };
@@ -31,7 +32,7 @@ test('the page escapes both attribute quotes and resolves custom task labels by 
 });
 
 test('native deltas need a full snapshot, preserve packed quests and pause when hidden', () => {
-    const html = readFileSync(new URL('../site/index.html', import.meta.url), 'utf8');
+    const html = siteHtml;
     const code = html.slice(html.indexOf('function oneRowPerName('), html.indexOf('</script><script src="map-shell'));
     const listeners: Function[] = [], frames: any[] = [];
     class Source {
@@ -265,7 +266,7 @@ test('a public collector warning survives clock framing and clears in the actual
         now: clock.now - minute, hosted: { at: clock.now }, bots: [],
         ...(failed ? { stateError: warning } : {}),
     }));
-    const html = readFileSync(new URL('../site/index.html', import.meta.url), 'utf8');
+    const html = siteHtml;
     const consumer = html.slice(html.indexOf('function connectionState(){'), html.indexOf("$('#inspector').addEventListener"));
     expect(consumer).toContain('function connectionState(){');
     const raw = { textContent: '', className: '', title: '' }, visible = { ...raw };
@@ -523,7 +524,7 @@ test('fetchLivePlayerLookup uses per-request abort signals, deduplicates in-flig
         if (url.includes('/api/ironman/')) {
             ironmanCalls++;
             if (init?.signal) signals.add(init.signal);
-            await new Promise(resolve => setTimeout(resolve, 10));
+            await new Promise(resolve => setTimeout(resolve, 1));
             return Response.json({ ironman: true, reason: 'none' });
         }
         if (url.includes('/api/hiscores')) {
