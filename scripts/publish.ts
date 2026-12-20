@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path';
 import { BOARDS, SKILLS } from './make-demo';
 
 export { BOARDS };
+const TRAINED_SKILLS = SKILLS.filter(skill => !skill.startsWith('Stat'));
 /** Quest Points has a distinct hiscore type outside the skill array (engine web/utils.ts). */
 export function category(board: string) {
     if (board === 'Overall') return 0;
@@ -104,14 +105,16 @@ export function buildState(now: number, server: string, names: string[], roster:
     const ours = new Set(names.map(n => n.toLowerCase()));
     const bots = names.map(name => {
         const k = known.get(name.toLowerCase()), row = online.get(name.toLowerCase()), seen = k?.seen;
-        const level = (board: string) => k?.rows.find(r => r.board === board)?.level ?? 1;
+        const levelByBoard = new Map<string, number>();
+        if (k?.rows) for (let i = 0; i < k.rows.length; i++) levelByBoard.set(k.rows[i]!.board, k.rows[i]!.level);
+        const level = (board: string) => levelByBoard.get(board) ?? 1;
         const hitpoints = Math.max(10, level('Hitpoints'));
         return {
             name, server, side: 'fleet', practice: false, reserved: false, at: row ? now : seen?.at ?? 0, started: k?.first ?? now, fresh: !!row, inWorld: !!row,
             operation: row ? 'observed' : 'offline', pos: seen ? { x: seen.x, z: seen.z, level: seen.level } : null,
             live: row ? { name: row[1], x: row[2], z: row[3], level: row[4], combat: row[5], seen: now } : null,
             hp: { now: hitpoints, max: hitpoints }, combat: row?.[5] ?? seen?.combat ?? 3,
-            skills: SKILLS.filter(skill => !skill.startsWith('Stat')).map(skill => ({ name: skill, level: skill === 'Hitpoints' ? hitpoints : level(skill), currentLevel: skill === 'Hitpoints' ? hitpoints : level(skill), xp: 0 })),
+            skills: TRAINED_SKILLS.map(skill => ({ name: skill, level: skill === 'Hitpoints' ? hitpoints : level(skill), currentLevel: skill === 'Hitpoints' ? hitpoints : level(skill), xp: 0 })),
             quests: [], questsAt: null, equipment: [], equipmentObserved: false, inventory: [],
             ...(k?.ironman ? { ironman: k.ironman } : {}),
             ranks: (k?.rows ?? []).map(r => ({ ...r, delta: 0, since: null, hist: [r.rank] })), ranksAt: k?.at ?? null,
@@ -120,16 +123,25 @@ export function buildState(now: number, server: string, names: string[], roster:
             action: row ? 'in the world' : 'idle', death: null, seenInFeed: !!row, lastSeen: seen?.at ?? null, outcome: null, training: false,
         };
     });
+    const bestByBoard = new Map<string, (typeof bots)[number]['ranks'][number] & { name: string }>();
+    for (let i = 0; i < bots.length; i++) {
+        const b = bots[i]!;
+        for (let j = 0; j < b.ranks.length; j++) {
+            const r = b.ranks[j]!;
+            const cur = bestByBoard.get(r.board);
+            if (!cur || r.rank < cur.rank) bestByBoard.set(r.board, { ...r, name: b.name });
+        }
+    }
     const boards = BOARDS.map(board => {
         const first = tops.get(board)?.[0];
-        const best = bots.flatMap(b => b.ranks.filter(r => r.board === board).map(r => ({ ...r, name: b.name }))).sort((a, b) => a.rank - b.rank)[0] ?? null;
+        const best = bestByBoard.get(board) ?? null;
         const top = first ? { name: first.name, level: first.level, time: first.time, ticks: first.ticks, live: true, at: now } : null;
         const unit = board === 'Quest Points' ? 'QP' : 'lvl';
         const gap = top && best ? { kind: 'level', ahead: best.rank === 1, text: best.rank === 1 ? 'rank 1' : best.level < top.level ? `-${top.level - best.level} ${unit}` : `rank ${best.rank}`, close: Math.min(1, best.level / Math.max(1, top.level)) } : null;
         return { board, kind: 'skill', top, best, gap };
     });
     const rivals = BOARDS.filter(board => tops.has(board)).map(board => ({
-        board, at: now, ours: boards.find(b => b.board === board)?.best ?? null,
+        board, at: now, ours: bestByBoard.get(board) ?? null,
         rows: tops.get(board)!.slice(0, 10).map(r => { const on = online.get(r.name.toLowerCase()); return { rank: r.rank, name: r.name, level: r.level, ticks: r.ticks, fleet: ours.has(r.name.toLowerCase()), online: !!on, x: on?.[2] ?? null, z: on?.[3] ?? null }; }),
     }));
     const ironmanRivals = BOARDS.filter(board => ironmanTops.has(board)).map(board => {

@@ -72,7 +72,7 @@
         if (path === '/api/map') return { kind: 'file', file: 'map.bin' };
         // The 3D viewer is hosted next to the page (viewer/, a build of the rs-world fork); it streams
         // the public world feed itself and reads api/hidden-names and api/our-names as files beside the page.
-        if (path === '/api/viewer-health') return { kind: 'json', body: { available: true, url: 'viewer/?build=575dd28191' + '&live=' + encodeURIComponent(gameDialAddress('wss://' + (SETTINGS.server || 'rs-sdk-demo.fly.dev') + '/worldfeed')), reason: null } };
+        if (path === '/api/viewer-health') return { kind: 'json', body: { available: true, url: 'viewer/?build=04c0fbead5' + '&live=' + encodeURIComponent(gameDialAddress('wss://' + (SETTINGS.server || 'rs-sdk-demo.fly.dev') + '/worldfeed')), reason: null } };
         if (path === '/api/viewer-timing') return { kind: 'json', body: { ok: true } };
         if (path === '/api/reveal') return { kind: 'reveal' };
         if (path === '/api/our-names' || path === '/api/hidden-names') return { kind: 'json', body: [] };
@@ -112,15 +112,22 @@
         } catch { /* offline or blocked: fall back to snapshot */ }
         const useIm = ironman && ironman.ironman === true ? '&ironman=1' : '';
         try {
-            const results = await Promise.all(HISCORE_CATEGORIES.map(async ([cat, board]) => {
-                try {
-                    const r = await fetch0(host + '/api/hiscores?category=' + cat + '&profile=main' + useIm + '&limit=1&player=' + q, opts);
-                    if (!r.ok) return null;
-                    const d = await r.json();
-                    const p = d && d.player;
-                    return p && Number.isFinite(p.rank) ? { board, rank: p.rank, level: p.level, ticks: p.playtime ?? 0, time: formatTicks(p.playtime ?? 0) } : null;
-                } catch { return null; }
-            }));
+            const results = new Array(HISCORE_CATEGORIES.length);
+            let next = 0;
+            const workers = Array.from({ length: Math.min(6, HISCORE_CATEGORIES.length) }, async () => {
+                while (next < HISCORE_CATEGORIES.length) {
+                    const idx = next++;
+                    const [cat, board] = HISCORE_CATEGORIES[idx];
+                    try {
+                        const r = await fetch0(host + '/api/hiscores?category=' + cat + '&profile=main' + useIm + '&limit=1&player=' + q, opts);
+                        if (!r.ok) { results[idx] = null; continue; }
+                        const d = await r.json();
+                        const p = d && d.player;
+                        results[idx] = p && Number.isFinite(p.rank) ? { board, rank: p.rank, level: p.level, ticks: p.playtime ?? 0, time: formatTicks(p.playtime ?? 0) } : null;
+                    } catch { results[idx] = null; }
+                }
+            });
+            await Promise.all(workers);
             const rows = results.filter(Boolean);
             if (rows.length || ironman) return { ...base, at: Date.now(), rows: rows.length ? rows : null, ironman, note: rows.length ? (useIm ? 'Live Iron Man hiscores.' : 'Live all-players hiscores.') : base.note };
         } catch { /* fall back to snapshot */ }

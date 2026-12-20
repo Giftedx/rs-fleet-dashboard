@@ -489,12 +489,22 @@ test('title bar fleet-bar uses CSS margin-left so desktop docks it to the right 
     expect(created['fleet-style'].textContent).toContain('.client-title .title-diag[hidden]+#fleet-bar{margin-left:auto}');
 });
 
-test('fetchLivePlayerLookup returns formatted time and survives a single failing board request', async () => {
+test('fetchLivePlayerLookup returns formatted time, bounds concurrency to 6, and survives a single failing board request', async () => {
+    let active = 0, maxActive = 0;
     const { api } = browser(async url => {
         if (url.includes('/api/ironman/')) return Response.json({ ironman: true, reason: 'none' });
-        if (url.includes('category=1&')) throw Error('simulated transient 500');
-        if (url.includes('category=0&')) return Response.json({ player: { rank: 2, level: 1200, playtime: 9150 } });
-        if (url.includes('/api/hiscores')) return Response.json({});
+        if (url.includes('/api/hiscores')) {
+            active++;
+            if (active > maxActive) maxActive = active;
+            try {
+                await new Promise(resolve => setTimeout(resolve, 1));
+                if (url.includes('category=1&')) throw Error('simulated transient 500');
+                if (url.includes('category=0&')) return Response.json({ player: { rank: 2, level: 1200, playtime: 9150 } });
+                return Response.json({});
+            } finally {
+                active--;
+            }
+        }
         return Response.json({ now: 1, bots: [] });
     });
     const r = await api.fetch('/api/player?name=DemoIron');
@@ -502,4 +512,6 @@ test('fetchLivePlayerLookup returns formatted time and survives a single failing
     const j = await r.json();
     expect(j.ironman).toEqual({ ironman: true, reason: 'none' });
     expect(j.rows).toEqual([{ board: 'Overall', rank: 2, level: 1200, ticks: 9150, time: '1h 1m 00s' }]);
+    expect(maxActive).toBeLessThanOrEqual(6);
+    expect(maxActive).toBeGreaterThan(1);
 });
