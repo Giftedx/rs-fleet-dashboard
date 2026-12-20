@@ -136,7 +136,7 @@ export function buildState(now: number, server: string, names: string[], roster:
         const list = ironmanTops.get(board)!.slice(0, 10);
         const bestIm = list.find(r => ours.has(r.name.toLowerCase()));
         return {
-            board, at: now, ours: bestIm ? { rank: bestIm.rank, name: bestIm.name } : null,
+            board, at: now, ours: bestIm ? { rank: bestIm.rank, name: bestIm.name, level: bestIm.level, ticks: bestIm.ticks } : null,
             rows: list.map(r => { const on = online.get(r.name.toLowerCase()); return { rank: r.rank, name: r.name, level: r.level, ticks: r.ticks, fleet: ours.has(r.name.toLowerCase()), online: !!on, x: on?.[2] ?? null, z: on?.[3] ?? null }; }),
         };
     });
@@ -164,6 +164,29 @@ export async function mapPool<T, R>(items: readonly T[], concurrency: number, fn
     });
     await Promise.all(workers);
     return results;
+}
+
+export async function fetchPlayerBoardRows(
+    boards: readonly string[],
+    fetchBoard: (board: string) => Promise<RankRow | null>,
+    concurrency = 6,
+): Promise<{ rows: RankRow[]; succeeded: number }> {
+    const outcomes = await mapPool(boards, concurrency, async board => {
+        try {
+            return { ok: true, row: await fetchBoard(board) };
+        } catch {
+            return { ok: false, row: null };
+        }
+    });
+    const rows: RankRow[] = [];
+    let succeeded = 0;
+    for (const o of outcomes) {
+        if (o.ok) {
+            succeeded++;
+            if (o.row) rows.push(o.row);
+        }
+    }
+    return { rows, succeeded };
 }
 
 if (import.meta.main) {
@@ -218,16 +241,14 @@ if (import.meta.main) {
                 const im = apiIronmanStatus(await jsonGet(`/api/ironman/${encodeURIComponent(key)}?profile=main`));
                 if (im) k.ironman = im;
             } catch { /* optional ironman badge */ }
-            try {
-                const rows: RankRow[] = [];
-                const fetched = await mapPool(BOARDS, 6, async board => {
-                    return apiPlayerRow(board, await jsonGet(`/api/hiscores?category=${category(board)}&profile=main${imQuery}&limit=1&player=${encodeURIComponent(key)}`));
-                });
-                for (const row of fetched) if (row) rows.push(row);
+            const { rows, succeeded } = await fetchPlayerBoardRows(BOARDS, async board =>
+                apiPlayerRow(board, await jsonGet(`/api/hiscores?category=${category(board)}&profile=main${imQuery}&limit=1&player=${encodeURIComponent(key)}`)),
+            );
+            if (succeeded > 0) {
                 k.rows = rows;
                 k.at = now;
-            } catch {
-                try { k.rows = playerRows(await page(`/hiscores/player/${encodeURIComponent(key)}?profile=main`)); k.at = now; } catch (error) { console.error(`hiscores of ${name}: ${(error as Error).message}`); }
+            } else {
+                try { k.rows = playerRows(await page(`/hiscores/player/${encodeURIComponent(key)}?profile=main${imQuery}`)); k.at = now; } catch (error) { console.error(`hiscores of ${name}: ${(error as Error).message}`); }
             }
         }
         if (tops.size && now - topsAt < HISCORE_MS) return;

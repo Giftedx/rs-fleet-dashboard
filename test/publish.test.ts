@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { apiBoardRows, apiIronmanStatus, apiPlayerRow, BOARDS, boardRows, buildState, category, gameDialAddress, mapPool, playerRows, Roster, type Known, type RosterRow, type TopRow } from '../scripts/publish';
+import { apiBoardRows, apiIronmanStatus, apiPlayerRow, BOARDS, boardRows, buildState, category, fetchPlayerBoardRows, gameDialAddress, mapPool, playerRows, Roster, type Known, type RosterRow, type TopRow } from '../scripts/publish';
 
 const span = (ticks: string, time: string) => `<span title="${ticks} ticks normalized to 400 ms per tick">${time}</span>`;
 const PLAYER_PAGE = `<table><tr><td>Skill</td><td>Rank</td><td>Level</td><td>Time</td></tr>
@@ -110,8 +110,19 @@ describe('the published state', () => {
         expect(imState.bots[0]!.ironman).toEqual({ ironman: true, reason: 'none' });
         expect(imState.bots[1]!.ironman).toEqual({ ironman: false, reason: 'ground_pickup' });
         expect(imState.ironmanRivals).toHaveLength(1);
-        expect(imState.ironmanRivals[0]!.ours).toEqual({ rank: 2, name: 'alice' });
+        expect(imState.ironmanRivals[0]!.ours).toEqual({ rank: 2, name: 'alice', level: 1172, ticks: 31684 });
         expect(imState.ironmanRivals[0]!.rows.map(r => [r.name, r.fleet, r.online])).toEqual([['rival', false, true], ['alice', true, true]]);
+    });
+    test('fetchPlayerBoardRows isolates per-board failures without discarding valid rows', async () => {
+        const res = await fetchPlayerBoardRows(['Overall', 'Attack', 'Mining'], async board => {
+            if (board === 'Attack') throw Error('HTTP 500');
+            if (board === 'Mining') return null;
+            return { board, rank: 4, level: 1500, time: '10h 00m 00s' };
+        }, 2);
+        expect(res.succeeded).toBe(2);
+        expect(res.rows).toEqual([{ board: 'Overall', rank: 4, level: 1500, time: '10h 00m 00s' }]);
+        const allFailed = await fetchPlayerBoardRows(['Overall', 'Attack'], async () => { throw Error('offline'); }, 2);
+        expect(allFailed).toEqual({ rows: [], succeeded: 0 });
     });
     test('mapPool preserves order, enforces concurrency cap, and handles empty input', async () => {
         expect(await mapPool([], 4, async () => 1)).toEqual([]);
