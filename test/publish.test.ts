@@ -22,6 +22,11 @@ describe('hiscore pages', () => {
     test('the category of a board is its place in the skill list of the server', () => {
         expect([category('Overall'), category('Attack'), category('Mining'), category('Slayer'), category('Runecraft')]).toEqual([0, 1, 15, 19, 21]);
         expect(BOARDS).not.toContain('Stat19');
+        expect(BOARDS).toHaveLength(22);
+        expect(category('Quest Points')).toBe(100);
+        expect(() => category('Stat19')).toThrow('Unknown');
+        expect(playerRows('Quest Points 2 147 58s')).toEqual([{ board: 'Quest Points', rank: 2, level: 147, time: '58s' }]);
+        expect(boardRows(BOARD_PAGE.replace('<b>Level</b>', '<b>Points</b>').replace('99<br>', '147<br>'))[0]!.level).toBe(147);
         expect(playerRows('Slayer 23 77 58s')).toEqual([{ board: 'Slayer', rank: 23, level: 77, time: '58s' }]);
     });
     test('gameDialAddress adapts the exact demo host without changing explicit custom servers', () => {

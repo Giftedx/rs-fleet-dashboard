@@ -16,9 +16,14 @@
         const res = await fetch(new URL('caches.json', base), { cache: 'no-cache' });
         if (!res || !res.ok) return;
         const list = await res.json();
-        // With one cache in the list, that cache is the one the viewer loads.
-        if (!Array.isArray(list) || list.length !== 1 || !/^[\w.-]+$/.test(String(list[0] && list[0].name))) return;
-        const dir = new URL(list[0].name + '/', base).pathname, store = await caches.open(list[0].name);
+        // Match the viewer's latest cache order, including when a deployment keeps prior revisions.
+        if (!Array.isArray(list) || !list.length) return;
+        list.sort((a, b) => Number(b.game === 'oldschool') - Number(a.game === 'oldschool')
+            || Number(b.environment === 'live') - Number(a.environment === 'live')
+            || b.revision - a.revision || Date.parse(b.timestamp) - Date.parse(a.timestamp));
+        const name = list[0]?.name;
+        if (typeof name !== 'string' || !/^[\w-][\w.-]*$/.test(name)) return;
+        const dir = new URL(name + '/', base).pathname, store = await caches.open(name);
         const checks = await Promise.all(CACHE_FILES.map(async file => {
             const url = dir + file;
             return [url, files.has(url) || !!(await store.match(url))];
@@ -296,7 +301,7 @@
             }
         }
         async tick() {
-            if (this.readyState === 2 || this.polling || !signedIn() && !publicDue(this.last, Date.now())) return;
+            if (this.readyState === 2 || global.document?.hidden || this.polling || !signedIn() && !publicDue(this.last, Date.now())) return;
             if (!signedIn() && this.waitUntil && Date.now() < this.waitUntil) return;
             this.polling = true;
             try {
@@ -323,12 +328,16 @@
         heartbeat(published = false) {
             if (!this.last) return;
             // Skip periodic ~425 KB JSON.stringify/parse churn while the tab is hidden in the background.
-            if (!published && global.document && global.document.hidden) return;
+            if (global.document?.hidden) return;
             const measured = dataAge(this.last, Date.now() + clockOffset, signedIn());
             const changed = !age || age.stale !== measured.stale || age.text !== measured.text;
             age = measured;
             if (published || changed) badge();
-            if (!this.failed && (published || !age.stale)) this.onmessage?.({ data: JSON.stringify(snapshotFrame(this.last, measured)) });
+            if (!this.failed && (published || !age.stale)) {
+                const frame = snapshotFrame(this.last, measured);
+                if (this.onstate) this.onstate(frame);
+                else this.onmessage?.({ data: JSON.stringify(frame) });
+            }
         }
         close() {
             clearInterval(this.timer);
@@ -337,7 +346,7 @@
                 global.document.removeEventListener('visibilitychange', this._onVis);
             }
             this._onVis = null;
-            this.readyState = 2; this.last = null; this.onmessage = null; this.onerror = null;
+            this.readyState = 2; this.last = null; this.onstate = null; this.onmessage = null; this.onerror = null;
         }
     };
     // Sign-in lives in the page's own title bar (client-shell.js builds it after this script runs). The token goes to
@@ -403,7 +412,7 @@
         box.style.cssText = 'box-sizing:border-box;width:min(340px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;padding:0;background:#282828;border:1px solid #3c3c3c;border-radius:4px;box-shadow:0 12px 40px #000a;color:#c6c6c6;font:12px Arial,sans-serif;text-align:left';
         box.innerHTML = '<form style="display:grid;gap:10px;padding:0 12px 12px"><div style="display:flex;align-items:center;gap:8px;margin:0 -12px;padding:8px 12px;background:#1e1e1e;border-bottom:1px solid #3c3c3c"><img src="client-assets/runelite.png" alt="" width="16" height="16"><b id="fleet-signin-title" style="color:#ff981f;font:bold 13px Arial,sans-serif">Owner sign-in</b></div>' +
             '<label for="fleet-token">GitHub token for <b style="color:#fff;font-weight:normal">' + escapeHtml(CONFIG.repo) + '</b></label>' +
-            '<input id="fleet-token" type="password" autocomplete="off" required autofocus placeholder="github_pat_..." style="min-width:0;font:12px Arial,sans-serif;padding:7px 8px;background:#1b1b1b;color:#fff;border:1px solid #111;border-radius:3px">' +
+            '<input id="fleet-token" type="password" autocomplete="off" required autofocus placeholder="Access token" style="min-width:0;font:12px Arial,sans-serif;padding:7px 8px;background:#1b1b1b;color:#fff;border:1px solid #111;border-radius:3px">' +
             '<div style="display:flex;gap:8px;align-items:center"><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener" style="color:#ff981f;margin-right:auto">Create a token</a><button id="fleet-cancel" type="button">Cancel</button><button id="fleet-go" type="submit">Login</button></div><div id="fleet-signin-error" role="alert" style="color:#ff6a5a"></div><details style="color:#a0a0a0"><summary style="cursor:pointer">Which token?</summary><p style="margin:6px 0 0">A fine-grained token for this repository only, with Contents set to read and write. It stays in this browser. The PC accepts a command only when GitHub says the repository owner committed it.</p></details></form>';
         for (const b of box.querySelectorAll('button')) b.style.cssText = 'font:12px Arial,sans-serif;padding:6px 16px;border-radius:3px;cursor:pointer;' + (b.id === 'fleet-go' ? 'background:#dc8a00;border:1px solid #111;color:#111;font-weight:bold' : 'background:#353535;border:1px solid #555;color:#ccc');
         box.addEventListener('close', () => { box.remove(); document.getElementById('fleet-signin')?.focus(); }, { once: true });

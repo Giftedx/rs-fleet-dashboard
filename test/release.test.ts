@@ -11,7 +11,14 @@ const shim = (page: object) => (runInNewContext(shimSource + '\n;globalThis', pa
 describe('private data check', () => {
     test('a name matches as a whole word in any case, in text and in a path', () => {
         const files = [{ path: 'a.md', text: 'the bot MYMAIN mined' }, { path: 'b.md', text: 'mymainland' }, { path: 'notes/MyMain.md', text: '' }];
-        expect(findPrivate(files, ['MyMain'])).toEqual(['a.md: holds the private name MyMain', 'notes/MyMain.md: holds the private name MyMain']);
+        expect(findPrivate(files, ['MyMain'])).toEqual(['a.md: private name', 'Private marker or name in a file path']);
+    });
+    test('private infrastructure and credential markers fail even without a local roster', () => {
+        for (const text of ['ggis.' + 'xyz', 'rs-fleet-' + 'command', 'rs-world-' + 'private', 'file://' + '/build', 'github_' + 'pat_sample']) {
+            expect(findPrivate([{path: 'a.js', text: text.toUpperCase()}], [])).toEqual(['a.js: private marker']);
+        }
+        expect(findPrivate([{path: 'local.svg', text: 'file://'}], [])).toEqual([]);
+        expect(findPrivate([{path: 'PrivateWord.png', text: null}], ['PrivateWord']).join()).not.toContain('PrivateWord');
     });
     test('a published data file on main is a hit with no name list', () => {
         expect(findPrivate([{ path: 'site/public.json', text: null }, { path: 'site/items.json', text: null }], [])).toEqual(['site/public.json: a data file']);

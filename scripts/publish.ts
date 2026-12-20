@@ -5,11 +5,16 @@
 // Usage: bun scripts/publish.ts --names Alice,Bob [--server rs-sdk-demo.fly.dev] [--out demo] [--every 60] [--once]
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { SKILLS } from './make-demo';
+import { BOARDS, SKILLS } from './make-demo';
 
-export const BOARDS = ['Overall', ...SKILLS.filter(s => !s.startsWith('Stat'))];
-/** The hiscore category of a board: Overall is 0, a skill is its index in the server's skill list plus 1. */
-export const category = (board: string) => board === 'Overall' ? 0 : SKILLS.indexOf(board) + 1;
+export { BOARDS };
+/** Quest Points has a distinct hiscore type outside the skill array (engine web/utils.ts). */
+export function category(board: string) {
+    if (board === 'Overall') return 0;
+    if (board === 'Quest Points') return 100;
+    if (!BOARDS.includes(board)) throw Error('Unknown hiscore board');
+    return SKILLS.indexOf(board) + 1;
+}
 /** Transport-only dial address mapping: keeps configured server identity intact while routing demo traffic cleanly. */
 export function gameDialAddress(address: string): string {
     if (address === 'rs-sdk-demo.fly.dev') return 'rs-sdk.maxbittker.com';
@@ -35,7 +40,7 @@ export function boardRows(html: string): TopRow[] {
     const column = (title: string) => { const i = html.indexOf(`<b>${title}</b>`); return i < 0 ? '' : html.slice(i, html.indexOf('</td>', i)); };
     const ranks = [...column('Rank').matchAll(/([\d,]+)\s*<br>/g)].map(m => number(m[1]!));
     const names = [...column('Name').matchAll(/href="\/hiscores\/player\/([^?"]+)/g)].map(m => decodeURIComponent(m[1]!));
-    const levels = [...column('Level').matchAll(/([\d,]+)\s*<br>/g)].map(m => number(m[1]!));
+    const levels = [...(column('Level') || column('Points')).matchAll(/([\d,]+)\s*<br>/g)].map(m => number(m[1]!));
     const times = [...column('Time').matchAll(/title="([\d,]+) ticks[^>]*>([^<]*)</g)].map(m => ({ ticks: number(m[1]!), time: m[2]!.trim() }));
     return names.map((name, i) => ({ rank: ranks[i] ?? i + 1, name, level: levels[i] ?? 0, ticks: times[i]?.ticks ?? 0, time: times[i]?.time ?? '' }));
 }
@@ -84,7 +89,8 @@ export function buildState(now: number, server: string, names: string[], roster:
         const first = tops.get(board)?.[0];
         const best = bots.flatMap(b => b.ranks.filter(r => r.board === board).map(r => ({ ...r, name: b.name }))).sort((a, b) => a.rank - b.rank)[0] ?? null;
         const top = first ? { name: first.name, level: first.level, time: first.time, ticks: first.ticks, live: true, at: now } : null;
-        const gap = top && best ? { kind: 'level', ahead: best.rank === 1, text: best.rank === 1 ? 'rank 1' : best.level < top.level ? `-${top.level - best.level} lvl` : `rank ${best.rank}`, close: Math.min(1, best.level / top.level) } : null;
+        const unit = board === 'Quest Points' ? 'QP' : 'lvl';
+        const gap = top && best ? { kind: 'level', ahead: best.rank === 1, text: best.rank === 1 ? 'rank 1' : best.level < top.level ? `-${top.level - best.level} ${unit}` : `rank ${best.rank}`, close: Math.min(1, best.level / Math.max(1, top.level)) } : null;
         return { board, kind: 'skill', top, best, gap };
     });
     const rivals = BOARDS.filter(board => tops.has(board)).map(board => ({
@@ -110,7 +116,7 @@ if (import.meta.main) {
     const server = arg('server', 'rs-sdk-demo.fly.dev'), out = resolve(arg('out', join(import.meta.dir, '..', 'demo')));
     const every = Math.max(15, Number(arg('every', '60')) || 60) * 1000, once = process.argv.includes('--once'), HISCORE_MS = 10 * 60_000;
     const roster = new Roster(), known = new Map<string, Known>(), tops = new Map<string, TopRow[]>();
-    const world: World = { players: 0, tick: 0, tickAt: 0, tickMs: 600, connected: false, rev: 0 };
+    const world: World = { players: 0, tick: 0, tickAt: 0, tickMs: 400, connected: false, rev: 0 };
     let firstFrame!: () => void; const hasRoster = new Promise<void>(done => { firstFrame = done; });
     const page = async (path: string) => { const r = await fetch(gameDialAddress(`https://${server}${path}`), { signal: AbortSignal.timeout(15_000) }); if (!r.ok) throw Error(`${path} returned HTTP ${r.status}`); return r.text(); };
 

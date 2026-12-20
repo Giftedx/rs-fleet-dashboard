@@ -4,6 +4,70 @@ import { runInNewContext } from 'node:vm';
 import { rewrite } from '../scripts/import-page';
 
 const source = readFileSync(new URL('../site/shim.js', import.meta.url), 'utf8');
+
+test('the camera resumes a selected account across space and underscore spellings', () => {
+    const html = readFileSync(new URL('../site/index.html', import.meta.url), 'utf8');
+    const code = html.slice(html.indexOf('function liveRosterIn('), html.indexOf('window.atlasRosterIn='));
+    for (const [sel, name] of [['Demo Bot', 'Demo Bot'], ['Demo_Bot', 'demo bot'], ['Demo Bot', 'DEMO_BOT'], ['Demo Bot', 'demo\u00a0bot']]) {
+        const window = {atlasFreeCamera:true, atlasFreeFor:sel};
+        const page = {window, sel, SNAPSHOT:null, LIVE_ROSTER:null, mode:'2d', render(){}};
+        const roster = runInNewContext(code + '\n;liveRosterIn', page);
+        roster({players:[['Other']]});
+        expect(window.atlasFreeCamera).toBe(true);
+        roster({players:[[name]]});
+        expect(window.atlasFreeCamera).toBe(false);
+    }
+});
+
+test('the page escapes both attribute quotes and resolves custom task labels by filename', () => {
+    const html = readFileSync(new URL('../site/index.html', import.meta.url), 'utf8');
+    const escapeLine = html.split('\n').find(line => line.includes('E_MAP='))!;
+    const label = html.slice(html.indexOf('function operationPhase('), html.indexOf('const mainRow='));
+    const window = { FLEET_CONFIG: { taskLabels: { 'sample.ts': 'Sample job' } } };
+    const page = runInNewContext(escapeLine + '\n' + label + '\n;({ E, operationPhase })', { window });
+    expect(page.E("'\"<&>")).toBe('&#39;&quot;&lt;&amp;&gt;');
+    expect(page.operationPhase({phaseShort:'path/sample.ts'})).toBe('Sample job');
+    expect(page.operationPhase({phaseShort:'folder\\fleet-bank-inspect.ts'})).toBe('Bank inspection');
+});
+
+test('native deltas need a full snapshot, preserve packed quests and pause when hidden', () => {
+    const html = readFileSync(new URL('../site/index.html', import.meta.url), 'utf8');
+    const code = html.slice(html.indexOf('function oneRowPerName('), html.indexOf('</script><script src="map-shell'));
+    const listeners: Function[] = [], frames: any[] = [];
+    class Source {
+        closed = false;
+        onmessage!: (e: any) => void;
+        constructor(public url: string) { streams.push(this); }
+        close() { this.closed = true; }
+        send(frame: unknown) { this.onmessage({data: JSON.stringify(frame)}); }
+    }
+    const streams: Source[] = [];
+    const page: any = {
+        STATIC:false, SNAPSHOT:null, LIVE_ROSTER:null, S:null, EventSource:Source, connected:false,
+        window:{atlasLiveRoster:()=>false}, document:{hidden:false, addEventListener:(_:unknown, cb:Function)=>listeners.push(cb)},
+        setInterval(){}, connectionState(){}, withLiveRoster:(s: unknown)=>s, render(){frames.push(page.S);},
+    };
+    runInNewContext(code, page);
+    expect(streams[0].url).toBe('/events?delta=2');
+    streams[0].send({patch:{},remove:[]});
+    expect(streams[0].closed).toBe(true);
+    expect(frames).toHaveLength(0);
+    streams[1].send({bots:[{name:'Demo',questsDone:[1]}],questList:[{id:1,name:'First'}],vault:{holders:[{age:0}]},obsolete:true});
+    streams[1].send({patch:{questList:[{id:1,name:'Renamed'}]},remove:['obsolete'],ages:[3]});
+    expect(frames[1].bots[0].quests[0]).toMatchObject({name:'Renamed',state:'complete'});
+    expect(frames[1].vault.holders[0].age).toBe(3);
+    expect(frames[1].obsolete).toBeUndefined();
+    streams[1].send({patch:{},remove:[],rows:[[0,{name:'Demo',hp:9}]]});
+    expect(frames[2].bots[0].hp).toBe(9);
+    page.document.hidden = true;
+    listeners.forEach(fn => fn());
+    expect(streams[1].closed).toBe(true);
+    streams[1].send({bots:[]});
+    expect(frames).toHaveLength(3);
+    page.document.hidden = false;
+    listeners.forEach(fn => fn());
+    expect(streams).toHaveLength(3);
+});
 const minute = 60_000;
 function browser(fetch: (url: string, init?: RequestInit) => Promise<Response>) {
     const clock = { now: 100 * minute };
@@ -255,7 +319,11 @@ test('cold cache prefetch stores missing files in Cache API once and exposes in-
             fetched.push(url);
             if (url.endsWith('caches.json')) {
                 expect(init?.cache).toBe('no-cache');
-                return Response.json([{ name: 'rs-sdk-289' }]);
+                return Response.json([
+                    { name: 'test', environment: 'test', revision: 300 },
+                    { name: 'older', environment: 'live', revision: 289, timestamp: '2025-01-01' },
+                    { name: 'rs-sdk-289', environment: 'live', revision: 289, timestamp: '2025-01-02' },
+                ]);
             }
             if (url.endsWith('main_file_cache.dat')) return datPending;
             if (url.endsWith('main_file_cache.idx2')) return new Response('partial', { status: 206, headers: { 'content-range': 'bytes 0-6/10' } });
@@ -353,6 +421,9 @@ test('heartbeat skips background JSON serialization when document.hidden is true
     doc.hidden = true;
     clock.now += 4_000;
     stream.heartbeat();
+    stream.heartbeat(true);
+    await stream.tick();
+    expect(reads).toBe(1);
     expect(delivered).toBe(1);
 
     doc.hidden = false;

@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><base href="./"><script src="config.js?v=be4219ddf2"></script><script src="shim.js?v=778d2afb49"></script><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<!doctype html><html lang="en"><head><base href="./"><script src="config.js?v=be4219ddf2"></script><script src="shim.js?v=4c51474e44"></script><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>RuneLite — Swarm</title>
 <meta name="description" content="Watch a bot team play live on the rs-sdk demo world in 3D, with its hiscores, skills and gear.">
 <meta property="og:title" content="RuneLite — Swarm">
@@ -88,7 +88,7 @@ body{background:radial-gradient(ellipse at top,#343023,#171613 70%)}
 <section class="panel boards"><div class="bar"><h2>Hiscores</h2><span id="board-age" class="end"></span><button id="board-mode" title="Switch between recorded specialist ranks and the main route model">Specialists</button></div><div id="board-grid" class="board-grid"></div></section>
 <footer class="foot"><span class="ell" id="notice" role="status">Waiting for observations</span><button id="latest-gain" class="ell" hidden></button><div id="capacity"></div><span id="clock"></span><span class="gold">GE ENABLED · LIMIT ORDERS</span></footer><div id="chain" hidden></div>
 </div><script>
-const $=s=>document.querySelector(s),E_MAP={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'},E=s=>String(s??'').replaceAll('⟦MAIN⟧','Main · reserved').replace(/[&<>"]/g,c=>E_MAP[c]);
+const $=s=>document.querySelector(s),E_MAP={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'},E=s=>String(s??'').replaceAll('⟦MAIN⟧','Main · reserved').replace(/[&<>"']/g,c=>E_MAP[c]);
 // An age has one unit (40s, 12m, 22h, 3d); a duration (dur) has two.
 const ago=ms=>ms==null||ms<-1e4||!isFinite(ms)?'–':(ms=Math.max(0,ms),0)||ms<60e3?`${Math.floor(ms/1e3)}s`:ms<3600e3?`${Math.floor(ms/6e4)}m`:ms<864e5?`${Math.floor(ms/36e5)}h`:`${Math.floor(ms/864e5)}d`;
 const dur=ms=>ms==null||ms<0?'–':ms<60e3?`${Math.floor(ms/1e3)}s`:ms<3600e3?`${Math.floor(ms/6e4)}m ${String(Math.floor(ms%6e4/1e3)).padStart(2,'0')}s`:`${Math.floor(ms/36e5)}h ${String(Math.floor(ms%36e5/6e4)).padStart(2,'0')}m`;
@@ -160,7 +160,8 @@ function boundedLabel(b){
 function operationPhase(b){
   const text=String(b.phaseShort||'').trim();
   if(!text)return 'No recent phase observed';
-  const task={'fleet-bank-inspect.ts':'Bank inspection'}[text.replace(/^.*[\\/]/,'')];
+  const script=text.replace(/^.*[\\/]/,''),labels=window.FLEET_CONFIG?.taskLabels;
+  const task=labels&&Object.hasOwn(labels,script)?labels[script]:{'fleet-bank-inspect.ts':'Bank inspection'}[script];
   if(task)return task;
   if(/^(fail|error|blocked|died)\b/i.test(text)||/\bfailure=(?!-|false\b)\S+/i.test(text))return text;
   if(/(?:^|\s)\w+=\S+/.test(text))return 'Last recorded milestone · open detail for counters';
@@ -580,15 +581,20 @@ window.atlasLiveRoster=()=>!!LIVE_ROSTER&&Date.now()-LIVE_ROSTER.at<=LIVE_ROSTER
 // A follow asked for while the account was offline ends in the viewer, so it is asked again once the feed has the account.
 function liveRosterIn(r){
   if(!Array.isArray(r?.players))return;
-  LIVE_ROSTER={at:Date.now(),players:r.players};
+  if(r!==LIVE_ROSTER)LIVE_ROSTER={at:Date.now(),players:r.players};
   // The live feed still updates presence when the published snapshot cannot refresh.
+  if(typeof document!=='undefined'&&document.hidden)return;
   if(SNAPSHOT){S=withLiveRoster(SNAPSHOT,LIVE_ROSTER,Date.now());render();}
-  const here=!!sel&&r.players.some(p=>String(p[0]).toLowerCase()===sel.toLowerCase());
+  const key=name=>String(name).toLowerCase().replace(/[ \u00a0]/g,'_');
+  const selected=key(sel),here=!!sel&&r.players.some(p=>key(p[0])===selected);
   // The published file can be 10 minutes old: a pick or a link can find an account out of the world that the feed has a
   // moment later. A free camera that stood only for that absence (atlasFreeFor) ends then, and the page follows.
-  if(here&&window.atlasFreeCamera&&window.atlasFreeFor===sel&&!window.atlasFollowOther&&!window.atlasDestination){window.atlasFreeCamera=false;window.atlasFreeFor=null;followedLive=null;rswFor=null;render();}
+  const resume=here&&window.atlasFreeCamera&&window.atlasFreeFor===sel&&!window.atlasFollowOther&&!window.atlasDestination;
+  if(resume){window.atlasFreeCamera=false;window.atlasFreeFor=null;followedLive=null;rswFor=null;}
   if(!here)followedLive=null;
-  else if(followedLive!==sel&&mode==='3d'&&VIEWER.state==='ready'&&!window.atlasFreeCamera&&!window.atlasFollowOther&&!window.atlasLinkPending?.()&&!window.atlasWallOn?.()){followedLive=sel;rswFor=sel;$('#rsw').contentWindow?.postMessage({follow:sel},VIEWER.origin);}
+  else if(followedLive!==sel&&mode==='3d'&&VIEWER.state==='ready'&&!window.atlasFreeCamera&&!window.atlasFollowOther&&!window.atlasLinkPending?.()&&!window.atlasWallOn?.()){followedLive=sel;rswFor=sel;$('#rsw').contentWindow?.postMessage({follow:sel.replaceAll('_',' ')},VIEWER.origin);}
+  // syncWorld uses rswFor to avoid sending the same follow during the render.
+  if(resume)render();
 }
 window.atlasRosterIn=liveRosterIn;
 // A published state can hold one account twice, from two machines: the page keeps the row with the newer time.
@@ -596,22 +602,76 @@ function oneRowPerName(bots){const at=new Map(),out=[],time=b=>b.at??b.snapshotA
 // The state carries each bot's quest journal as ids of finished and started quests over one shared list (quest-pack.ts).
 function expandQuests(state){
   if(!Array.isArray(state?.bots)||!Array.isArray(state.questList))return state;
-  for(const b of state.bots){
-    if(!Array.isArray(b?.questsDone))continue;
+  const cache=expandQuests.cache??=new WeakMap();
+  state.bots=state.bots.map(row=>{
+    if(!Array.isArray(row?.questsDone))return row;
+    const prior=cache.get(row);
+    if(prior?.list===state.questList)return prior.bot;
+    const b={...row};
     const done=new Set(b.questsDone),started=new Set(b.questsStarted??[]),unknown=new Set(b.questsUnknown??[]);
     b.quests=state.questList.map(q=>({id:q.id,name:q.name,state:done.has(q.id)?'complete':started.has(q.id)?'started':unknown.has(q.id)?'unknown':'not started'}));
     delete b.questsDone;delete b.questsStarted;delete b.questsUnknown;
-  }
+    cache.set(row,{list:state.questList,bot:b});
+    return b;
+  });
   return state;
 }
 // A hosted heartbeat (shim.js, every 4 s) resends the same published file with a later clock, for the age texts. A full
 // render of it repeats the last render, so a resend renders at most every CLOCK_RENDER_MS. S still takes the new clock,
 // which the connection check reads. A new file, and a frame with no hosted time (the local server's stream), render.
 const CLOCK_RENDER_MS=15000;let lastRenderAt=0;
-const sameFile=(a,b)=>!!a&&!!b&&Number.isFinite(a.hosted?.at)&&a.hosted.at===b.hosted?.at&&a.pageVersion===b.pageVersion;
-function receive(j){expandQuests(j);if(Array.isArray(j?.bots))j.bots=oneRowPerName(j.bots);const resend=sameFile(j,SNAPSHOT)&&Date.now()-lastRenderAt<CLOCK_RENDER_MS;SNAPSHOT=j;S=withLiveRoster(j,LIVE_ROSTER,Date.now());lastReceived=Date.now();connected=true;if(resend)return;try{render();document.atlasDisplayError=''}catch(e){document.atlasDisplayError=String(e?.message||e);console.error(e);connectionState()}}
+const sameFile=(a,b)=>!!a&&!!b&&Number.isFinite(a.hosted?.at)&&a.hosted.at===b.hosted?.at&&a.hosted.controlAt===b.hosted?.controlAt&&a.pageVersion===b.pageVersion;
+function receive(j){expandQuests(j);if(Array.isArray(j?.bots))j.bots=oneRowPerName(j.bots);const resend=sameFile(j,SNAPSHOT)&&Date.now()-lastRenderAt<CLOCK_RENDER_MS;SNAPSHOT=j;S=withLiveRoster(j,LIVE_ROSTER,Date.now());lastReceived=Date.now();connected=true;if(resend||document.hidden)return;try{render();document.atlasDisplayError=''}catch(e){document.atlasDisplayError=String(e?.message||e);console.error(e);connectionState()}}
 
-setInterval(()=>{if(SNAPSHOT&&LIVE_ROSTER&&!window.atlasLiveRoster()){LIVE_ROSTER=null;S=withLiveRoster(SNAPSHOT,null,Date.now());render();}},5000);
-if(STATIC)fetch('/api/state').then(r=>r.json()).then(receive).catch(()=>{connected=false;connectionState()});else{let version=null;const es=new EventSource('/events');es.onmessage=e=>{const j=JSON.parse(e.data);if(j?.unchanged){if(SNAPSHOT)SNAPSHOT.now=j.now;if(S)S.now=j.now;lastReceived=Date.now();connected=true;connectionState();return;}if(version&&j.pageVersion!==version){location.reload();return}version=j.pageVersion;receive(j)};es.onerror=()=>{connected=false;connectionState()};setInterval(connectionState,2000)}
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden||!SNAPSHOT)return;
+  if(window.atlasLiveRoster())liveRosterIn(LIVE_ROSTER);
+  else{LIVE_ROSTER=null;S=withLiveRoster(SNAPSHOT,null,Date.now());render();}
+});
+setInterval(()=>{if(!document.hidden&&SNAPSHOT&&LIVE_ROSTER&&!window.atlasLiveRoster()){LIVE_ROSTER=null;S=withLiveRoster(SNAPSHOT,null,Date.now());render();}},5000);
+if(STATIC)fetch('/api/state').then(r=>r.json()).then(receive).catch(()=>{connected=false;connectionState()});
+else{
+  const native=!window.FleetShim;
+  let version=null,source=null,base=null;
+  function closeStream(){
+    const old=source;source=null;base=null;
+    old?.close();
+  }
+  function openStream(){
+    if(source||native&&document.hidden)return;
+    const es=source=new EventSource(native?'/events?delta=2':'/events');
+    es.onstate=receive;
+    es.onmessage=e=>{
+      if(es!==source)return;
+      let j=JSON.parse(e.data);
+      if(j?.unchanged){if(SNAPSHOT)SNAPSHOT.now=j.now;if(S)S.now=j.now;lastReceived=Date.now();connected=true;connectionState();return;}
+      if(native){
+        // Each connection starts with a complete state. Keep packed quests apart from the display copy.
+        if(j.patch){
+          if(!base){closeStream();openStream();return;}
+          base={...base,...j.patch};
+          for(const key of j.remove)delete base[key];
+          if(j.rows){
+            base.bots=base.bots.slice();
+            for(const [index,row] of j.rows)base.bots[index]=row;
+          }
+          if(j.ages)base.vault={...base.vault,holders:base.vault.holders.map((holder,i)=>({...holder,age:j.ages[i]}))};
+        }else base=j;
+        j={...base};
+        if(version&&j.pageVersion!==version){location.reload();return;}
+        version=j.pageVersion;
+      }
+      receive(j);
+    };
+    es.onerror=()=>{if(es===source){base=null;connected=false;connectionState();}};
+  }
+  // Hosted streams already manage their own visibility and snapshot age in the shim.
+  if(native)document.addEventListener('visibilitychange',()=>{
+    if(document.hidden){closeStream();connected=false;}
+    else openStream();
+  });
+  openStream();
+  setInterval(()=>{if(!native||!document.hidden)connectionState();},2000);
+}
 
 </script><script src="map-shell.js?v=655072b76f"></script><script src="xp-tracker.js?v=ebd6579ed7"></script><script src="client-shell.js?v=518d24f5e9"></script><script src="operations.js?v=9b90d1070a"></script></body></html>
