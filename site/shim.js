@@ -13,7 +13,7 @@
     const CACHE_FILES = ['main_file_cache.dat', 'main_file_cache.idx0', 'main_file_cache.idx1', 'main_file_cache.idx2', 'main_file_cache.idx3', 'main_file_cache.idx4'];
     const ready = (async () => {
         const base = new URL('viewer/caches/', document.baseURI);
-        const res = await fetch(new URL('caches.json', base));
+        const res = await fetch(new URL('caches.json', base), { cache: 'no-cache' });
         if (!res || !res.ok) return;
         const list = await res.json();
         // With one cache in the list, that cache is the one the viewer loads.
@@ -67,7 +67,7 @@
         if (path === '/api/map') return { kind: 'file', file: 'map.bin' };
         // The 3D viewer is hosted next to the page (viewer/, a build of the rs-world fork); it streams
         // the public world feed itself and reads api/hidden-names and api/our-names as files beside the page.
-        if (path === '/api/viewer-health') return { kind: 'json', body: { available: true, url: 'viewer/?build=2dc64802c9' + '&live=' + encodeURIComponent(gameDialAddress('wss://' + (SETTINGS.server || 'rs-sdk-demo.fly.dev') + '/worldfeed')), reason: null } };
+        if (path === '/api/viewer-health') return { kind: 'json', body: { available: true, url: 'viewer/?build=5c5c95f102' + '&live=' + encodeURIComponent(gameDialAddress('wss://' + (SETTINGS.server || 'rs-sdk-demo.fly.dev') + '/worldfeed')), reason: null } };
         if (path === '/api/viewer-timing') return { kind: 'json', body: { ok: true } };
         if (path === '/api/reveal') return { kind: 'reveal' };
         if (path === '/api/our-names' || path === '/api/hidden-names') return { kind: 'json', body: [] };
