@@ -5,7 +5,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-export const SKILLS = ['Attack', 'Defence', 'Strength', 'Hitpoints', 'Ranged', 'Prayer', 'Magic', 'Cooking', 'Woodcutting', 'Fletching', 'Fishing', 'Firemaking', 'Crafting', 'Smithing', 'Mining', 'Herblore', 'Agility', 'Thieving', 'Stat18', 'Stat19', 'Runecraft'];
+export const SKILLS = ['Attack', 'Defence', 'Strength', 'Hitpoints', 'Ranged', 'Prayer', 'Magic', 'Cooking', 'Woodcutting', 'Fletching', 'Fishing', 'Firemaking', 'Crafting', 'Smithing', 'Mining', 'Herblore', 'Agility', 'Thieving', 'Slayer', 'Stat19', 'Runecraft'];
 const BOARDS = ['Overall', ...SKILLS.filter(s => !s.startsWith('Stat'))];
 
 type Demo = { name: string; role: string; goal: string; skill: string; level: number; x: number; z: number; items: [number, string, number][]; online: boolean };
@@ -30,7 +30,7 @@ export function makeDemo(now: number) {
     const bots = DEMO.map((d, i) => {
         const levels = SKILLS.map(name => name === d.skill ? d.level : name === 'Hitpoints' ? 10 + i * 6 : name.startsWith('Stat') ? 1 : 1 + ((i * 7 + name.length * 3) % 30));
         const skills = SKILLS.map((name, k) => ({ name, level: levels[k]!, currentLevel: levels[k]!, xp: levels[k] === 1 ? 0 : xpFor(levels[k]!) + 120 }));
-        const total = levels.reduce((a, b) => a + b, 0), xpPerHour = 18_000 + i * 6_500;
+        const total = skills.reduce((sum, skill) => skill.name.startsWith('Stat') ? sum : sum + skill.level, 0), xpPerHour = 18_000 + i * 6_500;
         const xp = skills.find(s => s.name === d.skill)!.xp, xpLeft = Math.max(0, xpFor(d.level + 1) - xp);
         return {
             name: d.name, server: 'demo', side: 'demo', practice: false, reserved: false,

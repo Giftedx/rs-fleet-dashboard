@@ -72,7 +72,7 @@ export function buildState(now: number, server: string, names: string[], roster:
             operation: row ? 'observed' : 'offline', pos: seen ? { x: seen.x, z: seen.z, level: seen.level } : null,
             live: row ? { name: row[1], x: row[2], z: row[3], level: row[4], combat: row[5], seen: now } : null,
             hp: { now: hitpoints, max: hitpoints }, combat: row?.[5] ?? seen?.combat ?? 3,
-            skills: SKILLS.map(skill => ({ name: skill, level: skill === 'Hitpoints' ? hitpoints : level(skill), currentLevel: skill === 'Hitpoints' ? hitpoints : level(skill), xp: 0 })),
+            skills: SKILLS.filter(skill => skill !== 'Slayer' || k?.rows.some(r => r.board === skill)).map(skill => ({ name: skill, level: skill === 'Hitpoints' ? hitpoints : level(skill), currentLevel: skill === 'Hitpoints' ? hitpoints : level(skill), xp: 0 })),
             quests: [], questsAt: null, equipment: [], equipmentObserved: false, inventory: [],
             ranks: (k?.rows ?? []).map(r => ({ ...r, delta: 0, since: null, hist: [r.rank] })), ranksAt: k?.at ?? null,
             role: 'bot', goal: '', currentGoal: '', goalSkill: null, goalLevel: null, goalNow: null, goalXp: null,

@@ -66,6 +66,8 @@ describe('demo data', () => {
     test('each bot has every skill, a position and ranks; each roster row is name, x, z, level, combat', () => {
         for (const bot of state.bots) {
             expect(bot.skills.map(s => s.name)).toEqual(SKILLS);
+            expect(bot.skills[18]!.name).toBe('Slayer');
+            expect(bot.ranks.find(r => r.board === 'Overall')?.level).toBe(bot.skills.filter(s => !s.name.startsWith('Stat')).reduce((sum, s) => sum + s.level, 0));
             expect(Number.isInteger(bot.pos.x) && Number.isInteger(bot.pos.z)).toBe(true);
             expect(bot.ranks.length).toBe(2);
         }

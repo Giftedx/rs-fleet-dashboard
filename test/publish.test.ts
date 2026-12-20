@@ -20,7 +20,9 @@ describe('hiscore pages', () => {
         expect(boardRows('<p>down</p>')).toEqual([]);
     });
     test('the category of a board is its place in the skill list of the server', () => {
-        expect([category('Overall'), category('Attack'), category('Mining'), category('Runecraft')]).toEqual([0, 1, 15, 21]);
+        expect([category('Overall'), category('Attack'), category('Mining'), category('Slayer'), category('Runecraft')]).toEqual([0, 1, 15, 19, 21]);
+        expect(BOARDS).not.toContain('Stat19');
+        expect(playerRows('Slayer 23 77 58s')).toEqual([{ board: 'Slayer', rank: 23, level: 77, time: '58s' }]);
     });
     test('gameDialAddress adapts the exact demo host without changing explicit custom servers', () => {
         expect(gameDialAddress('rs-sdk-demo.fly.dev')).toBe('rs-sdk.maxbittker.com');
@@ -49,7 +51,7 @@ describe('the published state', () => {
     const roster: RosterRow[] = [[1, 'Alice', 3222, 3218, 0, 50], [2, 'Rival', 3100, 3400, 0, 126]];
     const known = new Map<string, Known>([
         ['alice', { rows: [{ board: 'Overall', rank: 40, level: 900, time: '5h 1m 2s' }, { board: 'Mining', rank: 2, level: 98, time: '1h 0m 0s' }, { board: 'Hitpoints', rank: 70, level: 60, time: '2h 0m 0s' }], at: now, first: now - 60_000 }],
-        ['bob', { rows: [], at: now, first: now }],
+        ['bob', { rows: [{ board: 'Slayer', rank: 22, level: 61, time: '1h 0m 0s' }], at: now, first: now }],
     ]);
     const tops = new Map<string, TopRow[]>([['Mining', [{ rank: 1, name: 'rival', level: 99, ticks: 3964, time: '26m 25s' }, { rank: 2, name: 'alice', level: 98, ticks: 4317, time: '28m 46s' }]]]);
     const state = buildState(now, 'example.test', ['Alice', 'Bob'], roster, known, tops, { players: 0, tick: 7, tickAt: now, tickMs: 600, connected: true, rev: 289 });
@@ -59,6 +61,8 @@ describe('the published state', () => {
         expect([alice!.inWorld, alice!.operation, alice!.live]).toEqual([true, 'observed', { name: 'Alice', x: 3222, z: 3218, level: 0, combat: 50, seen: now }]);
         expect([bob!.inWorld, bob!.operation, bob!.live, bob!.pos]).toEqual([false, 'offline', null, null]);
         expect(alice!.skills.find(s => s.name === 'Mining')!.level).toBe(98);
+        expect(alice!.skills.some(s => s.name === 'Slayer')).toBe(false);
+        expect(bob!.skills.find(s => s.name === 'Slayer')?.level).toBe(61);
         expect(alice!.hp).toEqual({ now: 60, max: 60 });
         expect(bob!.skills.find(s => s.name === 'Hitpoints')!.level).toBe(10);
     });
