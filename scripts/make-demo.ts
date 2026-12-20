@@ -17,6 +17,7 @@ const DEMO: Demo[] = [
     { name: 'DemoThief', role: 'thieving', goal: 'pickpocket knights in Ardougne', skill: 'Thieving', level: 70, x: 2662, z: 3305, items: [[995, 'Coins', 61250], [1993, 'Jug of wine', 12]], online: true },
     { name: 'DemoSmith', role: 'smithing', goal: 'smelt steel bars at Falador', skill: 'Smithing', level: 43, x: 2974, z: 3369, items: [[2353, 'Steel bar', 9]], online: false },
     { name: 'DemoSlayer', role: 'slayer', goal: 'slay abyssal demons in the Slayer Tower', skill: 'Slayer', level: 85, x: 3428, z: 3554, items: [[4151, 'Abyssal whip', 1], [4170, "Slayer's staff", 1]], equipment: [{ slot: 3, id: 4151, name: 'Abyssal whip', count: 1 }], ironman: { ironman: true, reason: 'none' }, online: true },
+    { name: 'DemoAgility', role: 'agility', goal: 'run the Werewolf Agility Course', skill: 'Agility', level: 65, x: 3538, z: 9873, items: [[4202, 'Ring of charos', 1], [379, 'Lobster', 6]], equipment: [{ slot: 12, id: 4202, name: 'Ring of charos', count: 1 }], online: true },
 ];
 
 /** XP at the start of a level on the curve of the rs-sdk demo server, which the page uses too (site/xp-tracker.js). */
@@ -39,7 +40,7 @@ export function makeDemo(now: number) {
             operation: d.online ? 'observed' : 'offline', pos: { x: d.x, z: d.z, level: 0 },
             live: d.online ? { name: d.name, x: d.x, z: d.z, level: 0, combat: 20 + i * 9, seen: now - 4_000 } : null,
             hp: { now: 10 + i * 6 - (i % 3), max: 10 + i * 6 }, combat: 20 + i * 9,
-            skills, quests: [{ id: 7333, name: "Cook's Assistant", state: i % 2 ? 'complete' : 'not started' }, { id: 7344, name: 'Sheep Shearer', state: 'not started' }], questsAt: now - minute,
+            skills, quests: [{ id: 7333, name: "Cook's Assistant", state: i % 2 ? 'complete' : 'not started' }, { id: 7344, name: 'Sheep Shearer', state: 'not started' }, { id: 12129, name: 'Creature of Fenkenstrain', state: d.skill === 'Agility' || d.skill === 'Slayer' ? 'complete' : 'not started' }], questsAt: now - minute,
             equipment: d.equipment ?? [], equipmentObserved: true,
             ...(d.ironman ? { ironman: d.ironman } : {}),
             inventory: d.items.map(([id, name, count]) => ({ id, baseId: id, name, count })),
