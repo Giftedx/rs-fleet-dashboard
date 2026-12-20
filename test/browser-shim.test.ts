@@ -250,10 +250,13 @@ test('cold cache prefetch stores missing files in Cache API once and exposes in-
                 };
             },
         },
-        fetch: async (input: string | URL) => {
+        fetch: async (input: string | URL, init?: RequestInit) => {
             const url = String(input);
             fetched.push(url);
-            if (url.endsWith('caches.json')) return Response.json([{ name: 'rs-sdk-289' }]);
+            if (url.endsWith('caches.json')) {
+                expect(init?.cache).toBe('no-cache');
+                return Response.json([{ name: 'rs-sdk-289' }]);
+            }
             if (url.endsWith('main_file_cache.dat')) return datPending;
             if (url.endsWith('main_file_cache.idx2')) return new Response('partial', { status: 206, headers: { 'content-range': 'bytes 0-6/10' } });
             return new Response('ok-' + url.split('/').pop(), { status: 200 });
