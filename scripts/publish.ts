@@ -35,6 +35,40 @@ export function playerRows(html: string): RankRow[] {
     return rows;
 }
 export type TopRow = { rank: number; name: string; level: number; ticks: number; time: string };
+export function formatTicks(ticks: number): string {
+    const s = Math.max(0, Math.round(ticks * 0.4));
+    if (s >= 3600) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m ${String(s % 60).padStart(2, '0')}s`;
+    if (s >= 60) return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
+    return `${s}s`;
+}
+/** Parses /api/hiscores JSON rows into TopRow entries. */
+export function apiBoardRows(data: unknown): TopRow[] {
+    const rows = (data as { rows?: unknown } | null)?.rows;
+    if (!Array.isArray(rows)) return [];
+    return rows.flatMap((r: any, i) => {
+        if (!r || typeof r.username !== 'string' || !Number.isFinite(r.level)) return [];
+        const ticks = Number.isFinite(r.playtime) ? r.playtime : 0;
+        return [{ rank: Number.isFinite(r.rank) ? r.rank : i + 1, name: r.username, level: r.level, ticks, time: formatTicks(ticks) }];
+    });
+}
+/** Parses one /api/hiscores?player=... JSON response into a RankRow when the player is listed. */
+export function apiPlayerRow(board: string, data: unknown): RankRow | null {
+    const p = (data as { player?: any } | null)?.player;
+    if (!p || !Number.isFinite(p.rank) || !Number.isFinite(p.level)) return null;
+    return { board, rank: p.rank, level: p.level, time: formatTicks(Number.isFinite(p.playtime) ? p.playtime : 0) };
+}
+export type IronmanStatus = { ironman: boolean; reason: string; pvpXp?: number; shopAdvantageGp?: number };
+/** Parses /api/ironman/<player> JSON into a minimal status summary. */
+export function apiIronmanStatus(data: unknown): IronmanStatus | null {
+    const d = data as any;
+    if (!d || typeof d.ironman !== 'boolean') return null;
+    return {
+        ironman: d.ironman,
+        reason: typeof d.reason === 'string' ? d.reason : 'none',
+        ...(Number.isFinite(d.pvpXp) ? { pvpXp: d.pvpXp } : {}),
+        ...(Number.isFinite(d.shopAdvantageGp) ? { shopAdvantageGp: d.shopAdvantageGp } : {}),
+    };
+}
 /** The rows of a hiscore board page. The page is four columns (Rank, Name, Level, Time) with one line for each player. */
 export function boardRows(html: string): TopRow[] {
     const column = (title: string) => { const i = html.indexOf(`<b>${title}</b>`); return i < 0 ? '' : html.slice(i, html.indexOf('</td>', i)); };
@@ -100,7 +134,7 @@ export function buildState(now: number, server: string, names: string[], roster:
     return {
         now, snapshotAt: new Date(now).toISOString(), pageVersion: 1, hosted: { at: now, kind: 'public' },
         world: { ...world, players: roster.length }, worldPlayers: roster.length,
-        map: { x0: 2368, z0: 2880, w: 560, h: 416, scale: 2, ready: false },
+        map: { x0: 2368, z0: 2880, w: 640, h: 416, scale: 2, ready: false },
         roster: roster.map(r => [r[1], r[2], r[3], r[4], r[5]]), bots, boards, rivals,
         liveTops: tops.size, liveTopsAt: now, lookups: {}, contention: [], farms: [], icons: {}, results: [], events: [], alerts: [],
         economy: { farmers: [], goldPerTick: 0, itemExamine: {}, itemValues: {}, pricesAt: null, supplies: [], trend: [] },
@@ -114,7 +148,8 @@ if (import.meta.main) {
     const names = arg('names').split(',').map(n => n.trim()).filter(n => /^[A-Za-z0-9_ -]{1,12}$/.test(n));
     if (!names.length) { console.error('usage: bun scripts/publish.ts --names Alice,Bob [--server host] [--out folder] [--every seconds] [--once]'); process.exit(2); }
     const server = arg('server', 'rs-sdk-demo.fly.dev'), out = resolve(arg('out', join(import.meta.dir, '..', 'demo')));
-    const every = Math.max(15, Number(arg('every', '60')) || 60) * 1000, once = process.argv.includes('--once'), HISCORE_MS = 10 * 60_000;
+    const every = Math.max(15, Number(arg('every', '60')) || 60) * 1000, once = process.argv.includes('--once'), ironman = process.argv.includes('--ironman'), HISCORE_MS = 10 * 60_000;
+    const imQuery = ironman ? '&ironman=1' : '';
     const roster = new Roster(), known = new Map<string, Known>(), tops = new Map<string, TopRow[]>();
     const world: World = { players: 0, tick: 0, tickAt: 0, tickMs: 400, connected: false, rev: 0 };
     let firstFrame!: () => void; const hasRoster = new Promise<void>(done => { firstFrame = done; });
@@ -150,16 +185,30 @@ if (import.meta.main) {
         return ws;
     }
     let topsAt = 0;
+    const jsonGet = async (path: string) => { const r = await fetch(gameDialAddress(`https://${server}${path}`), { signal: AbortSignal.timeout(15_000) }); if (!r.ok) throw Error(`${path} returned HTTP ${r.status}`); return r.json(); };
     async function readHiscores(now: number) {
         for (const name of names) {
             const key = name.toLowerCase(), k = known.get(key) ?? { rows: [], at: 0, first: now };
             known.set(key, k);
             if (now - k.at < HISCORE_MS) continue;
-            try { k.rows = playerRows(await page(`/hiscores/player/${encodeURIComponent(key)}?profile=main`)); k.at = now; } catch (error) { console.error(`hiscores of ${name}: ${(error as Error).message}`); }
+            try {
+                const rows: RankRow[] = [];
+                for (const board of BOARDS) {
+                    const row = apiPlayerRow(board, await jsonGet(`/api/hiscores?category=${category(board)}&profile=main${imQuery}&limit=1&player=${encodeURIComponent(key)}`));
+                    if (row) rows.push(row);
+                }
+                k.rows = rows;
+                k.at = now;
+            } catch {
+                try { k.rows = playerRows(await page(`/hiscores/player/${encodeURIComponent(key)}?profile=main`)); k.at = now; } catch (error) { console.error(`hiscores of ${name}: ${(error as Error).message}`); }
+            }
         }
         if (tops.size && now - topsAt < HISCORE_MS) return;
         for (const board of BOARDS) {
-            try { tops.set(board, boardRows(await page(`/hiscores?category=${category(board)}&profile=main`)).slice(0, 10)); } catch (error) { console.error(`board ${board}: ${(error as Error).message}`); }
+            try { tops.set(board, apiBoardRows(await jsonGet(`/api/hiscores?category=${category(board)}&profile=main${imQuery}&limit=10`)).slice(0, 10)); }
+            catch {
+                try { tops.set(board, boardRows(await page(`/hiscores?category=${category(board)}&profile=main${imQuery}`)).slice(0, 10)); } catch (error) { console.error(`board ${board}: ${(error as Error).message}`); }
+            }
         }
         topsAt = now;
     }
