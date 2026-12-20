@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { BOARDS, boardRows, buildState, category, gameDialAddress, playerRows, Roster, type Known, type RosterRow, type TopRow } from '../scripts/publish';
+import { apiBoardRows, apiIronmanStatus, apiPlayerRow, BOARDS, boardRows, buildState, category, gameDialAddress, playerRows, Roster, type Known, type RosterRow, type TopRow } from '../scripts/publish';
 
 const span = (ticks: string, time: string) => `<span title="${ticks} ticks normalized to 400 ms per tick">${time}</span>`;
 const PLAYER_PAGE = `<table><tr><td>Skill</td><td>Rank</td><td>Level</td><td>Time</td></tr>
@@ -35,6 +35,13 @@ describe('hiscore pages', () => {
         expect(gameDialAddress('https://rs-sdk-demo.fly.dev/hiscores?category=0')).toBe('https://rs-sdk.maxbittker.com/hiscores?category=0');
         expect(gameDialAddress('wss://world.example:8443/worldfeed')).toBe('wss://world.example:8443/worldfeed');
         expect(gameDialAddress('https://rs-sdk-demo.fly.dev.other.example/hiscores')).toBe('https://rs-sdk-demo.fly.dev.other.example/hiscores');
+    });
+    test('JSON API parsers read /api/hiscores and /api/ironman responses cleanly', () => {
+        expect(apiBoardRows({ rows: [{ rank: 1, username: 'Alice', level: 99, playtime: 1500 }] })).toEqual([{ rank: 1, name: 'Alice', level: 99, ticks: 1500, time: '10m 00s' }]);
+        expect(apiPlayerRow('Slayer', { player: { rank: 3, username: 'Alice', level: 85, playtime: 9000 } })).toEqual({ board: 'Slayer', rank: 3, level: 85, time: '1h 0m 00s' });
+        expect(apiPlayerRow('Slayer', { player: null })).toBeNull();
+        expect(apiIronmanStatus({ ironman: true, reason: 'none', pvpXp: 0, shopAdvantageGp: 0 })).toEqual({ ironman: true, reason: 'none', pvpXp: 0, shopAdvantageGp: 0 });
+        expect(apiIronmanStatus({ error: 'not found' })).toBeNull();
     });
 });
 

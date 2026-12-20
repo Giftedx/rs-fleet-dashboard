@@ -59,6 +59,7 @@ The publisher writes a new file each 60 seconds. It shows where each bot is, if 
 | `--server <host>` | The game server. The default is `rs-sdk-demo.fly.dev` |
 | `--out <folder>` | Where to write `public.json`. The default is `demo` |
 | `--every <seconds>` | The time between two files. The default is 60 |
+| `--ironman` | Read the official Iron Man hiscore boards (`ironman=1`) via `/api/hiscores` |
 | `--once` | Write one file and stop |
 
 The public sources do not give inventories, worn items, quests, XP or goals. Those parts of the page stay empty.

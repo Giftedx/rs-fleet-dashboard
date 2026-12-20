@@ -55,7 +55,7 @@ export function makeDemo(now: number) {
     return {
         now, snapshotAt: new Date(now).toISOString(), pageVersion: 1, hosted: { at: now, kind: 'public' },
         world: { players: online.length + 12, tick: 120_000, tickAt: now - 200, tickMs: 400, connected: true, rev: 289 }, worldPlayers: online.length + 12,
-        map: { x0: 2368, z0: 2880, w: 560, h: 416, scale: 2, ready: false },
+        map: { x0: 2368, z0: 2880, w: 640, h: 416, scale: 2, ready: false },
         // Everyone in the world: [name, x, z, level, combat].
         roster: [...online.map(b => [b.name, b.pos.x, b.pos.z, 0, b.combat]), ...Array.from({ length: 12 }, (_, i) => [`Player${i + 1}`, 3200 + i * 7, 3210 + i * 11, 0, 3 + i * 8])],
         bots,
