@@ -98,4 +98,20 @@ describe('demo data', () => {
     test('every item a bot holds has an icon id', () => {
         for (const bot of state.bots) for (const item of bot.inventory) expect(state.icons[item.name]).toBe(String(item.id));
     });
+    test('showcases rev-289 Slayer, Werewolf Agility, Ring of charos, and Creature of Fenkenstrain across 22 boards and 69 quests / 147 QP', () => {
+        const slayer = state.bots.find(b => b.name === 'DemoSlayer')!;
+        const agility = state.bots.find(b => b.name === 'DemoAgility')!;
+        expect(slayer.skills.find(s => s.name === 'Slayer')?.level).toBe(85);
+        expect(slayer.ironman).toEqual({ ironman: true, reason: 'none' });
+        expect(slayer.quests.find(q => q.id === 12129)).toEqual({ id: 12129, name: 'Creature of Fenkenstrain', state: 'complete' });
+        expect(agility.pos).toEqual({ x: 3538, z: 9873, level: 0 });
+        expect(agility.skills.find(s => s.name === 'Agility')?.level).toBe(65);
+        expect(agility.equipment).toEqual([{ slot: 12, id: 4202, name: 'Ring of charos', count: 1 }]);
+        expect(agility.quests.find(q => q.id === 12129)).toEqual({ id: 12129, name: 'Creature of Fenkenstrain', state: 'complete' });
+        expect(state.boards).toHaveLength(22);
+        expect(state.boards.find(b => b.board === 'Quest Points')?.top?.level).toBe(147);
+        const rewards = JSON.parse(readFileSync(new URL('../site/client-assets/quest-rewards.json', import.meta.url), 'utf8')) as Record<string, [number]>;
+        expect(Object.keys(rewards)).toHaveLength(69);
+        expect(Object.values(rewards).reduce((sum, entry) => sum + entry[0], 0)).toBe(147);
+    });
 });
