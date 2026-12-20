@@ -5,6 +5,20 @@ import { rewrite } from '../scripts/import-page';
 
 const source = readFileSync(new URL('../site/shim.js', import.meta.url), 'utf8');
 
+test('the camera resumes a selected account across space and underscore spellings', () => {
+    const html = readFileSync(new URL('../site/index.html', import.meta.url), 'utf8');
+    const code = html.slice(html.indexOf('function liveRosterIn('), html.indexOf('window.atlasRosterIn='));
+    for (const [sel, name] of [['Demo Bot', 'Demo Bot'], ['Demo_Bot', 'demo bot'], ['Demo Bot', 'DEMO_BOT'], ['Demo Bot', 'demo\u00a0bot']]) {
+        const window = {atlasFreeCamera:true, atlasFreeFor:sel};
+        const page = {window, sel, SNAPSHOT:null, LIVE_ROSTER:null, mode:'2d', render(){}};
+        const roster = runInNewContext(code + '\n;liveRosterIn', page);
+        roster({players:[['Other']]});
+        expect(window.atlasFreeCamera).toBe(true);
+        roster({players:[[name]]});
+        expect(window.atlasFreeCamera).toBe(false);
+    }
+});
+
 test('the page escapes both attribute quotes and resolves custom task labels by filename', () => {
     const html = readFileSync(new URL('../site/index.html', import.meta.url), 'utf8');
     const escapeLine = html.split('\n').find(line => line.includes('E_MAP='))!;
