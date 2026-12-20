@@ -72,7 +72,7 @@
         if (path === '/api/map') return { kind: 'file', file: 'map.bin' };
         // The 3D viewer is hosted next to the page (viewer/, a build of the rs-world fork); it streams
         // the public world feed itself and reads api/hidden-names and api/our-names as files beside the page.
-        if (path === '/api/viewer-health') return { kind: 'json', body: { available: true, url: 'viewer/?build=49c080b701' + '&live=' + encodeURIComponent(gameDialAddress('wss://' + (SETTINGS.server || 'rs-sdk-demo.fly.dev') + '/worldfeed')), reason: null } };
+        if (path === '/api/viewer-health') return { kind: 'json', body: { available: true, url: 'viewer/?build=575dd28191' + '&live=' + encodeURIComponent(gameDialAddress('wss://' + (SETTINGS.server || 'rs-sdk-demo.fly.dev') + '/worldfeed')), reason: null } };
         if (path === '/api/viewer-timing') return { kind: 'json', body: { ok: true } };
         if (path === '/api/reveal') return { kind: 'reveal' };
         if (path === '/api/our-names' || path === '/api/hidden-names') return { kind: 'json', body: [] };
@@ -90,6 +90,12 @@
         [12, 'Firemaking'], [13, 'Crafting'], [14, 'Smithing'], [15, 'Mining'], [16, 'Herblore'], [17, 'Agility'],
         [18, 'Thieving'], [19, 'Slayer'], [21, 'Runecraft'], [100, 'Quest Points'],
     ];
+    function formatTicks(ticks) {
+        const s = Math.max(0, Math.round((Number(ticks) || 0) * 0.4));
+        if (s >= 3600) return Math.floor(s / 3600) + 'h ' + Math.floor((s % 3600) / 60) + 'm ' + String(s % 60).padStart(2, '0') + 's';
+        if (s >= 60) return Math.floor(s / 60) + 'm ' + String(s % 60).padStart(2, '0') + 's';
+        return s + 's';
+    }
     async function fetchLivePlayerLookup(base, name) {
         if (!/^[A-Za-z0-9_ -]{1,12}$/.test(name)) return base;
         if (Array.isArray(base.rows) && base.rows.length) return base;
@@ -107,11 +113,13 @@
         const useIm = ironman && ironman.ironman === true ? '&ironman=1' : '';
         try {
             const results = await Promise.all(HISCORE_CATEGORIES.map(async ([cat, board]) => {
-                const r = await fetch0(host + '/api/hiscores?category=' + cat + '&profile=main' + useIm + '&limit=1&player=' + q, opts);
-                if (!r.ok) return null;
-                const d = await r.json();
-                const p = d && d.player;
-                return p && Number.isFinite(p.rank) ? { board, rank: p.rank, level: p.level, ticks: p.playtime ?? 0 } : null;
+                try {
+                    const r = await fetch0(host + '/api/hiscores?category=' + cat + '&profile=main' + useIm + '&limit=1&player=' + q, opts);
+                    if (!r.ok) return null;
+                    const d = await r.json();
+                    const p = d && d.player;
+                    return p && Number.isFinite(p.rank) ? { board, rank: p.rank, level: p.level, ticks: p.playtime ?? 0, time: formatTicks(p.playtime ?? 0) } : null;
+                } catch { return null; }
             }));
             const rows = results.filter(Boolean);
             if (rows.length || ironman) return { ...base, at: Date.now(), rows: rows.length ? rows : null, ironman, note: rows.length ? (useIm ? 'Live Iron Man hiscores.' : 'Live all-players hiscores.') : base.note };
@@ -204,7 +212,7 @@
         return d ? d + 'd ' + (h % 24) + 'h' : h ? h + 'h ' + (m % 60) + 'm' : m + 'm';
     }
     // The public file loses nothing the page needs; the main account's row is gone and its name is masked already.
-    global.FleetShim = { CONFIG, pagesRepo, MAIN_MARK, PUBLIC_REFUSAL, route, envelope, acknowledgement, controlMeta, acceptLogin, commandRequest, toBase64, playerLookup, publicDue, offsetFrom, dataAge, ageText, sent };
+    global.FleetShim = { CONFIG, pagesRepo, MAIN_MARK, PUBLIC_REFUSAL, route, envelope, acknowledgement, controlMeta, acceptLogin, commandRequest, toBase64, playerLookup, formatTicks, publicDue, offsetFrom, dataAge, ageText, sent };
     if (!global.document || !global.fetch) return;
 
     // ---------- browser install ----------
