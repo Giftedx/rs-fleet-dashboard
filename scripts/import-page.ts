@@ -99,14 +99,16 @@ export function stampViewer(to: string) {
     const viewer = join(to, 'viewer'), index = join(viewer, 'index.html'), shim = join(to, 'shim.js');
     if (!existsSync(index) || !existsSync(shim)) return;
     const hash = (text: string) => createHash('sha256').update(text.replaceAll('\r\n', '\n')).digest('hex').slice(0, 10);
-    const html = readFileSync(index, 'utf8').replace(/((?:src|href)=")([\w./-]+\.(?:js|css))(?:\?v=[0-9a-f]+)?(")/g, (whole, pre, file, post) => {
+    const prevHtml = readFileSync(index, 'utf8');
+    const html = prevHtml.replace(/((?:src|href)=")([\w./-]+\.(?:js|css))(?:\?v=[0-9a-f]+)?(")/g, (whole, pre, file, post) => {
         const path = join(viewer, file);
         return existsSync(path) ? `${pre}${file}?v=${hash(readFileSync(path, 'utf8'))}${post}` : whole;
     });
-    writeFileSync(index, html);
+    if (html !== prevHtml) writeFileSync(index, html);
     const text = readFileSync(shim, 'utf8');
     if (!/viewer\/\?build=[0-9a-f]+/.test(text)) throw Error('shim.js has no viewer build id');
-    writeFileSync(shim, text.replace(/viewer\/\?build=[0-9a-f]+/, `viewer/?build=${hash(html)}`));
+    const nextShim = text.replace(/viewer\/\?build=[0-9a-f]+/, `viewer/?build=${hash(html)}`);
+    if (nextShim !== text) writeFileSync(shim, nextShim);
 }
 /** site/items.webp is made from the source items.png (no items.png copy is kept in site/). */
 export function checkItemSheet(from: string, to: string) {
@@ -150,6 +152,11 @@ export function importPage(from: string, to: string) {
     for (const name of PAGE_FILES) {
         const source = join(from, name);
         if (!existsSync(source)) throw Error(`missing ${source}`);
+    }
+    const assetSource = join(from, ASSET_DIR);
+    if (!existsSync(assetSource)) throw Error(`missing ${assetSource}`);
+    for (const name of PAGE_FILES) {
+        const source = join(from, name);
         if (/\.(png)$/.test(name)) cpSync(source, join(to, name));
         else writeFileSync(join(to, name), rewrite(name, readFileSync(source, 'utf8')));
     }
@@ -164,10 +171,10 @@ export function importPage(from: string, to: string) {
         'prayeroff.png', 'prayeron.png', 'scrollbar.png', 'staticons.png', 'staticons2.png', 'RuneScape-Plain-11.ttf'
     ]) {
         const target = join(to, ASSET_DIR, name);
-        if (!existsSync(join(from, ASSET_DIR, name)) && existsSync(target)) hosted.set(name, readFileSync(target));
+        if (!existsSync(join(assetSource, name)) && existsSync(target)) hosted.set(name, readFileSync(target));
     }
     rmSync(join(to, ASSET_DIR), { recursive: true, force: true });
-    cpSync(join(from, ASSET_DIR), join(to, ASSET_DIR), { recursive: true });
+    cpSync(assetSource, join(to, ASSET_DIR), { recursive: true });
     for (const [name, bytes] of hosted) writeFileSync(join(to, ASSET_DIR, name), bytes);
     stampViewer(to);
     writeFileSync(join(to, 'index.html'), stampVersions(readFileSync(join(to, 'index.html'), 'utf8'), to));

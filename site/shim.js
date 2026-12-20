@@ -96,42 +96,73 @@
         if (s >= 60) return Math.floor(s / 60) + 'm ' + String(s % 60).padStart(2, '0') + 's';
         return s + 's';
     }
+    const LOOKUP_TTL_MS = 60_000;
+    const MAX_LOOKUP_CACHE = 100;
+    const liveLookupCache = new Map();
+    const inflightLookups = new Map();
+    function reqOpts() {
+        return typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(4000) } : {};
+    }
+    function setLookupCache(key, entry) {
+        if (liveLookupCache.has(key)) liveLookupCache.delete(key);
+        liveLookupCache.set(key, entry);
+        if (liveLookupCache.size > MAX_LOOKUP_CACHE) {
+            liveLookupCache.delete(liveLookupCache.keys().next().value);
+        }
+    }
     async function fetchLivePlayerLookup(base, name) {
         if (!/^[A-Za-z0-9_ -]{1,12}$/.test(name)) return base;
         if (Array.isArray(base.rows) && base.rows.length) return base;
-        const host = gameDialAddress('https://' + (SETTINGS.server || 'rs-sdk-demo.fly.dev'));
-        const q = encodeURIComponent(name.toLowerCase());
-        const opts = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(4000) } : {};
-        let ironman = base.ironman ?? null;
-        try {
-            const r = await fetch0(host + '/api/ironman/' + q + '?profile=main', opts);
-            if (r.ok) {
-                const d = await r.json();
-                if (d && typeof d.ironman === 'boolean') ironman = d;
-            }
-        } catch { /* offline or blocked: fall back to snapshot */ }
-        const useIm = ironman && ironman.ironman === true ? '&ironman=1' : '';
-        try {
-            const results = new Array(HISCORE_CATEGORIES.length);
-            let next = 0;
-            const workers = Array.from({ length: Math.min(6, HISCORE_CATEGORIES.length) }, async () => {
-                while (next < HISCORE_CATEGORIES.length) {
-                    const idx = next++;
-                    const [cat, board] = HISCORE_CATEGORIES[idx];
-                    try {
-                        const r = await fetch0(host + '/api/hiscores?category=' + cat + '&profile=main' + useIm + '&limit=1&player=' + q, opts);
-                        if (!r.ok) { results[idx] = null; continue; }
+        const key = name.toLowerCase();
+        const cached = liveLookupCache.get(key);
+        if (cached && Date.now() - cached.at < LOOKUP_TTL_MS) {
+            return { ...base, at: cached.at, rows: cached.rows, ironman: cached.ironman, note: cached.note };
+        }
+        let work = inflightLookups.get(key);
+        if (!work) {
+            work = (async () => {
+                const host = gameDialAddress('https://' + (SETTINGS.server || 'rs-sdk-demo.fly.dev'));
+                const q = encodeURIComponent(key);
+                let ironman = base.ironman ?? null;
+                try {
+                    const r = await fetch0(host + '/api/ironman/' + q + '?profile=main', reqOpts());
+                    if (r.ok) {
                         const d = await r.json();
-                        const p = d && d.player;
-                        results[idx] = p && Number.isFinite(p.rank) ? { board, rank: p.rank, level: p.level, ticks: p.playtime ?? 0, time: formatTicks(p.playtime ?? 0) } : null;
-                    } catch { results[idx] = null; }
-                }
-            });
-            await Promise.all(workers);
-            const rows = results.filter(Boolean);
-            if (rows.length || ironman) return { ...base, at: Date.now(), rows: rows.length ? rows : null, ironman, note: rows.length ? (useIm ? 'Live Iron Man hiscores.' : 'Live all-players hiscores.') : base.note };
-        } catch { /* fall back to snapshot */ }
-        return ironman ? { ...base, ironman } : base;
+                        if (d && typeof d.ironman === 'boolean') ironman = d;
+                    }
+                } catch { /* offline or blocked: fall back to snapshot */ }
+                const useIm = ironman && ironman.ironman === true ? '&ironman=1' : '';
+                try {
+                    const results = new Array(HISCORE_CATEGORIES.length);
+                    let next = 0;
+                    const workers = Array.from({ length: Math.min(6, HISCORE_CATEGORIES.length) }, async () => {
+                        while (next < HISCORE_CATEGORIES.length) {
+                            const idx = next++;
+                            const [cat, board] = HISCORE_CATEGORIES[idx];
+                            try {
+                                const r = await fetch0(host + '/api/hiscores?category=' + cat + '&profile=main' + useIm + '&limit=1&player=' + q, reqOpts());
+                                if (!r.ok) { results[idx] = null; continue; }
+                                const d = await r.json();
+                                const p = d && d.player;
+                                results[idx] = p && Number.isFinite(p.rank) ? { board, rank: p.rank, level: p.level, ticks: p.playtime ?? 0, time: formatTicks(p.playtime ?? 0) } : null;
+                            } catch { results[idx] = null; }
+                        }
+                    });
+                    await Promise.all(workers);
+                    const rows = results.filter(Boolean);
+                    if (rows.length || ironman) {
+                        const entry = { at: Date.now(), rows: rows.length ? rows : null, ironman, note: rows.length ? (useIm ? 'Live Iron Man hiscores.' : 'Live all-players hiscores.') : base.note };
+                        if (rows.length) setLookupCache(key, entry);
+                        return entry;
+                    }
+                } catch { /* fall back to snapshot */ }
+                return ironman ? { ironman } : null;
+            })().finally(() => { inflightLookups.delete(key); });
+            inflightLookups.set(key, work);
+        }
+        const live = await work;
+        if (!live) return base;
+        return live.rows || live.at ? { ...base, at: live.at, rows: live.rows, ironman: live.ironman, note: live.note } : { ...base, ironman: live.ironman };
     }
     function playerLookup(state, name) {
         if (!/^[A-Za-z0-9_ -]{1,12}$/.test(name)) return { error: 'a player name is 1-12 letters, digits, spaces, - or _' };
@@ -188,8 +219,10 @@
     function controlMeta(control) {
         const meta = control && control.control; if (!meta || typeof meta !== 'object') return null;
         const requests = Array.isArray(meta.requests) ? meta.requests : [];
+        if (!sent.length) return Object.assign({}, meta, { nonce: 'github', requests });
+        const now = Date.now();
         const known = new Set(requests.map(r => r.id));
-        const waiting = sent.filter(c => !known.has(c.id) && Date.now() - c.at < 30 * 60000).map(c => ({ id: c.id, action: c.action, at: c.at, taskId: c.taskId || null, status: 'waiting for the PC' }));
+        const waiting = sent.filter(c => !known.has(c.id) && now - c.at < 30 * 60000).map(c => ({ id: c.id, action: c.action, at: c.at, taskId: c.taskId || null, status: 'waiting for the PC' }));
         return Object.assign({}, meta, { nonce: 'github', requests: waiting.concat(requests) });
     }
     // The token must belong to the owner of the repository, whoever holds it.
@@ -199,7 +232,14 @@
         if (user.login.toLowerCase() !== owner.toLowerCase()) return { ok: false, reason: 'this token belongs to ' + user.login + ', not the owner' };
         return { ok: true, login: user.login };
     }
-    function toBase64(text) { return btoa(String.fromCharCode.apply(null, Array.from(new TextEncoder().encode(text)))); }
+    function toBase64(text) {
+        const bytes = new TextEncoder().encode(text);
+        let binary = '';
+        for (let i = 0; i < bytes.length; i += 0x2000) {
+            binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x2000));
+        }
+        return btoa(binary);
+    }
     function commandRequest(repo, cmd) {
         return { path: '/repos/' + repo + '/contents/commands/' + cmd.id + '.json', body: { message: 'fleet command: ' + cmd.action + (cmd.account ? ' ' + cmd.account : ''), branch: 'main', content: toBase64(JSON.stringify(cmd)) } };
     }
@@ -422,9 +462,12 @@
             button.hidden = !CONFIG.repo && !signedIn();
         }
         const label = box.querySelector('span'), problem = authError || snapshotError || lastError;
-        label.title = problem;
-        label.style.color = problem ? '#e0a060' : '';
-        label.textContent = problem ? state + ' · ' + problem.slice(0, 60) : state;
+        const tip = problem || 'Showing saved data.';
+        if (label.title !== tip) label.title = tip;
+        const color = problem ? '#e0a060' : '';
+        if (label.style.color !== color) label.style.color = color;
+        const text = problem ? state + ' · ' + problem.slice(0, 60) : state;
+        if (label.textContent !== text) label.textContent = text;
         staleBar();
     }
     // Keep refresh failures visible while the last good snapshot is still on screen.
@@ -442,7 +485,8 @@
             'Fleet snapshot unavailable. Retrying automatically.') :
             'Fleet snapshot is ' + age.text + ' old. The world feed updates separately.');
         if (bar.textContent !== message) bar.textContent = message;
-        bar.title = [message, snapshotError, when].filter(Boolean).join(' ');
+        const tip = [message, snapshotError, when].filter(Boolean).join(' ');
+        if (bar.title !== tip) bar.title = tip;
     }
     function escapeHtml(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
     async function checkControlRead(candidate) {

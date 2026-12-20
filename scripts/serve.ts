@@ -1,8 +1,8 @@
 // Local preview of the site: serves site/ with public.json, control.json and map.bin from a data folder.
 // Usage: bun scripts/serve.ts [--data <folder>]   -> http://127.0.0.1:3200
 // Your publisher writes that folder. Default: site/ itself. `bun run demo` fills demo/ with made-up bots first.
-import { existsSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, statSync } from 'node:fs';
+import { join, resolve, sep } from 'node:path';
 
 const root = resolve(import.meta.dir, '..');
 const site = join(root, 'site');
@@ -15,11 +15,16 @@ const DATA_FILES = new Set(['/public.json', '/control.json', '/map.bin']);
 Bun.serve({
     hostname: '127.0.0.1', port: PORT,
     fetch(req) {
-        let path = decodeURIComponent(new URL(req.url).pathname);
+        const url = new URL(req.url);
+        let path: string;
+        try { path = decodeURIComponent(url.pathname); } catch { return new Response('bad path', { status: 400 }); }
         if (path.endsWith('/')) path += 'index.html';
-        if (path.includes('..')) return new Response('bad path', { status: 400 });
-        const file = DATA_FILES.has(path) ? join(data, path) : join(site, path);
+        if (path.includes('..') || path.includes('\0') || path.includes('\\')) return new Response('bad path', { status: 400 });
+        const base = DATA_FILES.has(path) ? data : site;
+        const file = resolve(base, '.' + path);
+        if (file !== base && !file.startsWith(base + sep)) return new Response('bad path', { status: 400 });
         if (!existsSync(file)) return new Response('not found', { status: 404 });
+        if (statSync(file).isDirectory()) return Response.redirect(url.origin + url.pathname + '/' + url.search, 301);
         const ext = file.slice(file.lastIndexOf('.'));
         return new Response(Bun.file(file), {
             headers: {
