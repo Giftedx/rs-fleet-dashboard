@@ -95,4 +95,22 @@ describe('the published state', () => {
         expect(state.world.players).toBe(2);
         expect(state.boards.map(b => b.board)).toEqual(BOARDS);
     });
+    test('buildState emits ironman status on bot rows and populates ironmanRivals boards', () => {
+        const imKnown = new Map<string, Known>([
+            ['alice', { rows: [], at: now, first: now, ironman: { ironman: true, reason: 'none' } }],
+            ['bob', { rows: [], at: now, first: now, ironman: { ironman: false, reason: 'ground_pickup' } }],
+        ]);
+        const imTops = new Map<string, TopRow[]>([
+            ['Overall', [
+                { rank: 1, name: 'rival', level: 1882, ticks: 348274, time: '38h 41m 49s' },
+                { rank: 2, name: 'alice', level: 1172, ticks: 31684, time: '3h 31m 13s' },
+            ]],
+        ]);
+        const imState = buildState(now, 'example.test', ['Alice', 'Bob'], roster, imKnown, tops, { players: 2, tick: 7, tickAt: now, tickMs: 400, connected: true, rev: 289 }, imTops);
+        expect(imState.bots[0]!.ironman).toEqual({ ironman: true, reason: 'none' });
+        expect(imState.bots[1]!.ironman).toEqual({ ironman: false, reason: 'ground_pickup' });
+        expect(imState.ironmanRivals).toHaveLength(1);
+        expect(imState.ironmanRivals[0]!.ours).toEqual({ rank: 2, name: 'alice' });
+        expect(imState.ironmanRivals[0]!.rows.map(r => [r.name, r.fleet, r.online])).toEqual([['rival', false, true], ['alice', true, true]]);
+    });
 });
