@@ -152,6 +152,20 @@ export function buildState(now: number, server: string, names: string[], roster:
     };
 }
 
+export async function mapPool<T, R>(items: readonly T[], concurrency: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+    if (!items.length) return [];
+    const results = new Array<R>(items.length);
+    let next = 0;
+    const workers = Array.from({ length: Math.min(Math.max(1, Math.trunc(concurrency) || 1), items.length) }, async () => {
+        while (next < items.length) {
+            const idx = next++;
+            results[idx] = await fn(items[idx]!, idx);
+        }
+    });
+    await Promise.all(workers);
+    return results;
+}
+
 if (import.meta.main) {
     const arg = (name: string, fallback = '') => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] ?? '' : fallback; };
     const names = arg('names').split(',').map(n => n.trim()).filter(n => /^[A-Za-z0-9_ -]{1,12}$/.test(n));
@@ -206,10 +220,10 @@ if (import.meta.main) {
             } catch { /* optional ironman badge */ }
             try {
                 const rows: RankRow[] = [];
-                for (const board of BOARDS) {
-                    const row = apiPlayerRow(board, await jsonGet(`/api/hiscores?category=${category(board)}&profile=main${imQuery}&limit=1&player=${encodeURIComponent(key)}`));
-                    if (row) rows.push(row);
-                }
+                const fetched = await mapPool(BOARDS, 6, async board => {
+                    return apiPlayerRow(board, await jsonGet(`/api/hiscores?category=${category(board)}&profile=main${imQuery}&limit=1&player=${encodeURIComponent(key)}`));
+                });
+                for (const row of fetched) if (row) rows.push(row);
                 k.rows = rows;
                 k.at = now;
             } catch {
@@ -217,13 +231,18 @@ if (import.meta.main) {
             }
         }
         if (tops.size && now - topsAt < HISCORE_MS) return;
-        for (const board of BOARDS) {
+        await mapPool(BOARDS, 6, async board => {
             try { tops.set(board, apiBoardRows(await jsonGet(`/api/hiscores?category=${category(board)}&profile=main${imQuery}&limit=10`)).slice(0, 10)); }
             catch {
                 try { tops.set(board, boardRows(await page(`/hiscores?category=${category(board)}&profile=main${imQuery}`)).slice(0, 10)); } catch (error) { console.error(`board ${board}: ${(error as Error).message}`); }
             }
-            try { ironmanTops.set(board, apiBoardRows(await jsonGet(`/api/hiscores?category=${category(board)}&profile=main&ironman=1&limit=10`)).slice(0, 10)); } catch { /* optional */ }
-        }
+            if (ironman) {
+                const same = tops.get(board);
+                if (same) ironmanTops.set(board, same);
+            } else {
+                try { ironmanTops.set(board, apiBoardRows(await jsonGet(`/api/hiscores?category=${category(board)}&profile=main&ironman=1&limit=10`)).slice(0, 10)); } catch { /* optional */ }
+            }
+        });
         topsAt = now;
     }
     async function cycle() {

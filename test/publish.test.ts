@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { apiBoardRows, apiIronmanStatus, apiPlayerRow, BOARDS, boardRows, buildState, category, gameDialAddress, playerRows, Roster, type Known, type RosterRow, type TopRow } from '../scripts/publish';
+import { apiBoardRows, apiIronmanStatus, apiPlayerRow, BOARDS, boardRows, buildState, category, gameDialAddress, mapPool, playerRows, Roster, type Known, type RosterRow, type TopRow } from '../scripts/publish';
 
 const span = (ticks: string, time: string) => `<span title="${ticks} ticks normalized to 400 ms per tick">${time}</span>`;
 const PLAYER_PAGE = `<table><tr><td>Skill</td><td>Rank</td><td>Level</td><td>Time</td></tr>
@@ -112,5 +112,19 @@ describe('the published state', () => {
         expect(imState.ironmanRivals).toHaveLength(1);
         expect(imState.ironmanRivals[0]!.ours).toEqual({ rank: 2, name: 'alice' });
         expect(imState.ironmanRivals[0]!.rows.map(r => [r.name, r.fleet, r.online])).toEqual([['rival', false, true], ['alice', true, true]]);
+    });
+    test('mapPool preserves order, enforces concurrency cap, and handles empty input', async () => {
+        expect(await mapPool([], 4, async () => 1)).toEqual([]);
+        let active = 0, maxActive = 0;
+        const out = await mapPool([1, 2, 3, 4, 5, 6, 7], 3, async (n) => {
+            active++;
+            if (active > maxActive) maxActive = active;
+            await Bun.sleep(n === 1 ? 15 : 2);
+            active--;
+            return n * 10;
+        });
+        expect(out).toEqual([10, 20, 30, 40, 50, 60, 70]);
+        expect(maxActive).toBeLessThanOrEqual(3);
+        expect(maxActive).toBeGreaterThan(1);
     });
 });
