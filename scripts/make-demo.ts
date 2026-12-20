@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 export const SKILLS = ['Attack', 'Defence', 'Strength', 'Hitpoints', 'Ranged', 'Prayer', 'Magic', 'Cooking', 'Woodcutting', 'Fletching', 'Fishing', 'Firemaking', 'Crafting', 'Smithing', 'Mining', 'Herblore', 'Agility', 'Thieving', 'Slayer', 'Stat19', 'Runecraft'];
 export const BOARDS = ['Overall', ...SKILLS.filter(s => !s.startsWith('Stat')), 'Quest Points'];
 
-type Demo = { name: string; role: string; goal: string; skill: string; level: number; x: number; z: number; items: [number, string, number][]; online: boolean };
+type Demo = { name: string; role: string; goal: string; skill: string; level: number; x: number; z: number; items: [number, string, number][]; online: boolean; ironman?: { ironman: boolean; reason: string }; equipment?: { slot: number; id: number; name: string; count: number }[] };
 const DEMO: Demo[] = [
     { name: 'DemoMiner', role: 'mining', goal: 'mine iron at the Al Kharid mine', skill: 'Mining', level: 61, x: 3298, z: 3300, items: [[1271, 'Adamant pickaxe', 1], [440, 'Iron ore', 19]], online: true },
     { name: 'DemoFisher', role: 'fishing', goal: 'fish trout at Barbarian Village', skill: 'Fishing', level: 48, x: 3104, z: 3433, items: [[309, 'Fly fishing rod', 1], [314, 'Feather', 812], [335, 'Raw trout', 14]], online: true },
@@ -16,6 +16,7 @@ const DEMO: Demo[] = [
     { name: 'DemoFighter', role: 'combat', goal: 'train Strength to 60 on the Lumbridge cows', skill: 'Strength', level: 52, x: 3258, z: 3277, items: [[379, 'Lobster', 9], [995, 'Coins', 4210]], online: true },
     { name: 'DemoThief', role: 'thieving', goal: 'pickpocket knights in Ardougne', skill: 'Thieving', level: 70, x: 2662, z: 3305, items: [[995, 'Coins', 61250], [1993, 'Jug of wine', 12]], online: true },
     { name: 'DemoSmith', role: 'smithing', goal: 'smelt steel bars at Falador', skill: 'Smithing', level: 43, x: 2974, z: 3369, items: [[2353, 'Steel bar', 9]], online: false },
+    { name: 'DemoSlayer', role: 'slayer', goal: 'slay abyssal demons in the Slayer Tower', skill: 'Slayer', level: 85, x: 3428, z: 3554, items: [[4151, 'Abyssal whip', 1], [4170, "Slayer's staff", 1]], equipment: [{ slot: 3, id: 4151, name: 'Abyssal whip', count: 1 }], ironman: { ironman: true, reason: 'none' }, online: true },
 ];
 
 /** XP at the start of a level on the curve of the rs-sdk demo server, which the page uses too (site/xp-tracker.js). */
@@ -39,7 +40,8 @@ export function makeDemo(now: number) {
             live: d.online ? { name: d.name, x: d.x, z: d.z, level: 0, combat: 20 + i * 9, seen: now - 4_000 } : null,
             hp: { now: 10 + i * 6 - (i % 3), max: 10 + i * 6 }, combat: 20 + i * 9,
             skills, quests: [{ id: 7333, name: "Cook's Assistant", state: i % 2 ? 'complete' : 'not started' }, { id: 7344, name: 'Sheep Shearer', state: 'not started' }], questsAt: now - minute,
-            equipment: [], equipmentObserved: true,
+            equipment: d.equipment ?? [], equipmentObserved: true,
+            ...(d.ironman ? { ironman: d.ironman } : {}),
             inventory: d.items.map(([id, name, count]) => ({ id, baseId: id, name, count })),
             ranks: [
                 { board: 'Overall', rank: 900 + i * 410, level: total, time: `${3 + i}h ${10 + i * 7}m`, delta: 12 - i, since: now - 5 * hour, hist: [940 + i * 410, 921 + i * 410, 900 + i * 410] },
@@ -65,6 +67,7 @@ export function makeDemo(now: number) {
             return { board, kind: 'skill', top, best, gap: best ? { kind: 'level', ahead: false, text: `-${top.level - best.level} lvl`, close: best.level / top.level } : null };
         }),
         rivals: BOARDS.slice(0, 3).map(board => ({ board, at: now - 2 * minute, ours: null, rows: [1, 2, 3, 4, 5].map(r => rival(board, r)) })),
+        ironmanRivals: ['Overall', 'Slayer', 'Quest Points'].map(board => ({ board, at: now - 2 * minute, ours: board === 'Slayer' ? { rank: 1, name: 'DemoSlayer' } : null, rows: [1, 2, 3, 4, 5].map(r => rival(board, r)) })),
         liveTops: BOARDS.length, liveTopsAt: now - 2 * minute,
         lookups: Object.fromEntries([1, 2, 3].map(r => [`rival${r}`, { name: `Rival${r}`, at: now - 2 * minute, rows: [{ board: 'Overall', rank: r, level: 1500 - r * 20, time: '4h 2m' }], online: false, x: null, z: null, plane: null, combat: null, lastSeen: null, worn: null, wornAt: null }])),
         contention: [{ side: 'demo', resource: 'knight:2662,3305', kind: 'knight', x: 2662, z: 3305, others: ['Player3', 'Player7'], ours: ['DemoThief'] }],
