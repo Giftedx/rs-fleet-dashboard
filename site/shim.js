@@ -82,9 +82,42 @@
         if (path === '/api/player') return { kind: 'player', name: new URLSearchParams(String(url).split('?')[1] || '').get('name') || '' };
         return null;
     }
-    // A player lookup on the hosted page: the demo hiscores send no CORS header, so the page cannot read them here.
-    // Current snapshots omit embedded rival hiscores and serve live world positions from the roster; older snapshots with
-    // lookups continue to work.
+    // A player lookup on the hosted page: uses embedded snapshot lookups when present, and falls back to the game
+    // server's CORS-enabled JSON endpoints (/api/ironman/<player> and /api/hiscores?category=0&player=<player>).
+    const HISCORE_CATEGORIES = [
+        [0, 'Overall'], [1, 'Attack'], [2, 'Defence'], [3, 'Strength'], [4, 'Hitpoints'], [5, 'Ranged'],
+        [6, 'Prayer'], [7, 'Magic'], [8, 'Cooking'], [9, 'Woodcutting'], [10, 'Fletching'], [11, 'Fishing'],
+        [12, 'Firemaking'], [13, 'Crafting'], [14, 'Smithing'], [15, 'Mining'], [16, 'Herblore'], [17, 'Agility'],
+        [18, 'Thieving'], [19, 'Slayer'], [21, 'Runecraft'], [100, 'Quest Points'],
+    ];
+    async function fetchLivePlayerLookup(base, name) {
+        if (!/^[A-Za-z0-9_ -]{1,12}$/.test(name)) return base;
+        if (Array.isArray(base.rows) && base.rows.length) return base;
+        const host = gameDialAddress('https://' + (SETTINGS.server || 'rs-sdk-demo.fly.dev'));
+        const q = encodeURIComponent(name.toLowerCase());
+        const opts = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(4000) } : {};
+        let ironman = base.ironman ?? null;
+        try {
+            const r = await fetch0(host + '/api/ironman/' + q + '?profile=main', opts);
+            if (r.ok) {
+                const d = await r.json();
+                if (d && typeof d.ironman === 'boolean') ironman = d;
+            }
+        } catch { /* offline or blocked: fall back to snapshot */ }
+        const useIm = ironman && ironman.ironman === true ? '&ironman=1' : '';
+        try {
+            const results = await Promise.all(HISCORE_CATEGORIES.map(async ([cat, board]) => {
+                const r = await fetch0(host + '/api/hiscores?category=' + cat + '&profile=main' + useIm + '&limit=1&player=' + q, opts);
+                if (!r.ok) return null;
+                const d = await r.json();
+                const p = d && d.player;
+                return p && Number.isFinite(p.rank) ? { board, rank: p.rank, level: p.level, ticks: p.playtime ?? 0 } : null;
+            }));
+            const rows = results.filter(Boolean);
+            if (rows.length || ironman) return { ...base, at: Date.now(), rows: rows.length ? rows : null, ironman, note: rows.length ? (useIm ? 'Live Iron Man hiscores.' : 'Live all-players hiscores.') : base.note };
+        } catch { /* fall back to snapshot */ }
+        return ironman ? { ...base, ironman } : base;
+    }
     function playerLookup(state, name) {
         if (!/^[A-Za-z0-9_ -]{1,12}$/.test(name)) return { error: 'a player name is 1-12 letters, digits, spaces, - or _' };
         const key = name.toLowerCase(), lookups = state?.lookups;
@@ -116,7 +149,7 @@
         return { name, at: null, rows: null, online: !!seen, x: seen ? seen[1] : null, z: seen ? seen[2] : null, plane: seen ? seen[3] : null, combat: seen ? seen[4] : null, lastSeen: null, presenceObservedAt, ...(wild ? { wild } : {}),
             note: hasLookups
                 ? 'Hiscores show here only for the top 10 on each board and players near our accounts.'
-                : 'Full hiscores require the local dashboard server (the game server sends no CORS header).' };
+                : 'Live hiscores unavailable (offline or server unreachable).' };
     }
     // The page's command envelope plus the time and origin the PC checks.
     function envelope(body, now) {
@@ -257,7 +290,10 @@
                 badge();
                 return json(snapshotFrame(state, age));
             }
-            if (r.kind === 'player') return json(playerLookup(latest || await loadState(), r.name));
+            if (r.kind === 'player') {
+                const base = playerLookup(latest || await loadState(), r.name);
+                return json(base.error ? base : await fetchLivePlayerLookup(base, r.name));
+            }
             await ready;
             if (r.kind === 'reveal') return new Response(signedIn() && latest && latest.revealName ? latest.revealName : MAIN_MARK, { headers: { 'content-type': 'text/plain' } });
             if (!signedIn()) return json({ error: PUBLIC_REFUSAL }, 403);

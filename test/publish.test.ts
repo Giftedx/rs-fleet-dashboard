@@ -73,8 +73,10 @@ describe('the published state', () => {
         expect([alice!.inWorld, alice!.operation, alice!.live]).toEqual([true, 'observed', { name: 'Alice', x: 3222, z: 3218, level: 0, combat: 50, seen: now }]);
         expect([bob!.inWorld, bob!.operation, bob!.live, bob!.pos]).toEqual([false, 'offline', null, null]);
         expect(alice!.skills.find(s => s.name === 'Mining')!.level).toBe(98);
-        expect(alice!.skills.some(s => s.name === 'Slayer')).toBe(false);
+        expect(alice!.skills.find(s => s.name === 'Slayer')?.level).toBe(1);
         expect(bob!.skills.find(s => s.name === 'Slayer')?.level).toBe(61);
+        expect(alice!.skills.some(s => s.name === 'Stat19')).toBe(false);
+        expect(bob!.skills.some(s => s.name === 'Stat19')).toBe(false);
         expect(alice!.hp).toEqual({ now: 60, max: 60 });
         expect(bob!.skills.find(s => s.name === 'Hitpoints')!.level).toBe(10);
     });

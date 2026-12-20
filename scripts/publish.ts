@@ -111,7 +111,7 @@ export function buildState(now: number, server: string, names: string[], roster:
             operation: row ? 'observed' : 'offline', pos: seen ? { x: seen.x, z: seen.z, level: seen.level } : null,
             live: row ? { name: row[1], x: row[2], z: row[3], level: row[4], combat: row[5], seen: now } : null,
             hp: { now: hitpoints, max: hitpoints }, combat: row?.[5] ?? seen?.combat ?? 3,
-            skills: SKILLS.filter(skill => skill !== 'Slayer' || k?.rows.some(r => r.board === skill)).map(skill => ({ name: skill, level: skill === 'Hitpoints' ? hitpoints : level(skill), currentLevel: skill === 'Hitpoints' ? hitpoints : level(skill), xp: 0 })),
+            skills: SKILLS.filter(skill => !skill.startsWith('Stat')).map(skill => ({ name: skill, level: skill === 'Hitpoints' ? hitpoints : level(skill), currentLevel: skill === 'Hitpoints' ? hitpoints : level(skill), xp: 0 })),
             quests: [], questsAt: null, equipment: [], equipmentObserved: false, inventory: [],
             ranks: (k?.rows ?? []).map(r => ({ ...r, delta: 0, since: null, hist: [r.rank] })), ranksAt: k?.at ?? null,
             role: 'bot', goal: '', currentGoal: '', goalSkill: null, goalLevel: null, goalNow: null, goalXp: null,
@@ -139,7 +139,7 @@ export function buildState(now: number, server: string, names: string[], roster:
         liveTops: tops.size, liveTopsAt: now, lookups: {}, contention: [], farms: [], icons: {}, results: [], events: [], alerts: [],
         economy: { farmers: [], goldPerTick: 0, itemExamine: {}, itemValues: {}, pricesAt: null, supplies: [], trend: [] },
         coordination: { agents: [], available: false, counts: { running: 0, pending: 0, succeeded: 0, failed: 0 }, fresh: false, paused: false, tasks: [] },
-        fleetSides: { at: now, sides: [{ side: 'fleet', at: now, late: false, accounts: bots.map(b => ({ name: b.name, at: b.at, total: b.skills.reduce((a, s) => a + s.level, 0) })) }] },
+        fleetSides: { at: now, sides: [{ side: 'fleet', at: now, late: false, accounts: bots.map(b => ({ name: b.name, at: b.at, total: b.skills.reduce((a, s) => s.name.startsWith('Stat') ? a : a + s.level, 0) })) }] },
     };
 }
 

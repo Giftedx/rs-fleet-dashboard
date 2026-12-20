@@ -168,7 +168,7 @@ describe('player lookup', () => {
         const wildState = { now: current, world: { connected: true, tickAt: current }, roster: [['PKer', 3094, 3600, 0, 75]] };
         const pker = shim.playerLookup(wildState, 'PKer');
         expect(pker).toMatchObject({ online: true, x: 3094, z: 3600, combat: 75, wild: { wild: 11, minCombat: 64, maxCombat: 86 } });
-        expect(pker.note).toContain('no CORS');
+        expect(pker.note).toContain('Live hiscores unavailable');
         expect(shim.playerLookup(lookupState, 'bad name!').error).toBeTruthy();
     });
 });
