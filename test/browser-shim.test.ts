@@ -123,7 +123,7 @@ test('imported owner-aware scripts wait for the shim before initializing, in doc
 });
 
 test('the browser shim returns JSON for a valid player name inherited from Object.prototype', async () => {
-    const { api } = browser(async () => Response.json({ bots: [], now: 1, lookups: {} }));
+    const { api } = browser(async (url: string) => /\/api\/(ironman|hiscores)/.test(url) ? new Response('', { status: 404 }) : Response.json({ bots: [], now: 1, lookups: {} }));
     const response = await api.fetch('/api/player?name=constructor');
     expect(response.ok).toBe(true);
     expect(await response.json()).toMatchObject({ name: 'constructor', rows: null });
@@ -132,7 +132,8 @@ test('the browser shim returns JSON for a valid player name inherited from Objec
 test('installed player lookup normalizes producer/feed dates once and cannot renew legacy presence through heartbeat clocks', async () => {
     for (const offset of [60_000, -60_000]) {
         let reads = 0;
-        const { clock, api } = browser(async () => {
+        const { clock, api } = browser(async (url: string) => {
+            if (/\/api\/(ironman|hiscores)/.test(url)) return new Response('', { status: 404 });
             reads++;
             return Response.json(snapshot, { headers: { date: new Date(serverNow).toUTCString() } });
         });

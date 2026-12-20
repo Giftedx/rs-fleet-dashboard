@@ -83,7 +83,7 @@ export function makeDemo(now: number) {
             ]
         },
         coordination: { agents: [], available: false, counts: { running: 0, pending: 0, succeeded: 0, failed: 0 }, fresh: false, paused: false, tasks: [] },
-        fleetSides: { at: now, sides: [{ side: 'demo', at: now, late: false, accounts: bots.map(b => ({ name: b.name, at: b.at, total: b.skills.reduce((a, s) => a + s.level, 0) })) }] },
+        fleetSides: { at: now, sides: [{ side: 'demo', at: now, late: false, accounts: bots.map(b => ({ name: b.name, at: b.at, total: b.skills.reduce((a, s) => s.name.startsWith('Stat') ? a : a + s.level, 0) })) }] },
     };
 }
 
