@@ -22,14 +22,14 @@ The page refuses a file that has no `bots` list or no numeric `now`. The page al
 | `bots` | list | One object for each bot. See below |
 | `boards` | list | One object for each hiscore board. See below |
 | `rivals` | list | For a board, the top rows: `{ board, at, ours, rows }`. A row is `{ rank, name, level, ticks, fleet, online, x, z }` |
+| `ironmanRivals` | list | The same for the Iron Man boards of the server. Leave it out if you do not read them |
 | `lookups` | object | Player lookups that the page can answer, keyed by the lower-case name: `{ name, at, rows, online, x, z, plane, combat, lastSeen, worn, wornAt }`. A row is `{ board, rank, level, time }` |
-| `liveTops`, `liveTopsAt` | number, time | The count of boards with a fresh top row, and the time of that read |
 | `race` | object | A speedrun of all hiscore boards on one clock, for the Race panel. Leave it out if you have none. See below |
 | `contention` | list | Places where other players use the resource of a bot: `{ side, resource, kind, x, z, others, ours }` |
 | `farms` | list | Groups of other players with a series of names: `{ key, label, count, names, range, tiles, atSpots }` |
 | `icons` | object | Item name to item id (as text), for each item that a bot holds |
 | `results` | list | Finished jobs, newest first: `{ at, name, ok, text }` |
-| `events`, `alerts` | list | Messages for the chat box and the alert panel. Empty lists are valid |
+| `events` | list | Messages for the chat box: `{ at, name, text }`. An empty list is valid |
 | `economy` | object | `{ farmers, goldPerTick, itemExamine, itemValues, pricesAt, supplies, trend }`. `itemValues` is item name to price. `itemExamine` is item name to examine text. A supply is `{ id, name, ask, bid, stock, vwap, base }` |
 | `coordination` | object | The job queue: `{ agents, available, counts, fresh, paused, tasks }`. `counts` is `{ running, pending, succeeded, failed }`. Send `available: false` when you have no queue |
 | `fleetSides` | object | `{ at, sides }`. A side is one machine that runs bots: `{ side, at, late, accounts }`. An account is `{ name, at, total }` |
@@ -46,7 +46,7 @@ The page refuses a file that has no `bots` list or no numeric `now`. The page al
 | `practice`, `reserved` | boolean | A bot on a practice server. A bot that a job holds |
 | `at`, `started`, `lastSeen` | time | The last state, the login and the last sight of the bot |
 | `uptime` | ms | The time since the login |
-| `fresh`, `inWorld`, `seenInFeed` | boolean | The state is current. The bot is logged in. The world feed shows the bot |
+| `fresh`, `inWorld` | boolean | The state is current. The bot is logged in |
 | `operation` | text | The state of the bot. `"observed"` is a bot that plays now. `"offline"` is a bot that is logged out. The page also knows `"paused"`, `"blocked"`, `"failed"`, `"died"`, `"ended"`, `"reserved"`, `"unobserved"` and `"active-stale"` |
 | `pos` | object or null | `{ x, z, level }` in game tiles. `null` for a bot that the publisher never saw |
 | `live` | object or null | The row of the bot in the world feed: `{ name, x, z, level, combat, seen }` |
@@ -61,9 +61,8 @@ The page refuses a file that has no `bots` list or no numeric `now`. The page al
 | `goal`, `currentGoal` | text | What the bot does, in words |
 | `goalSkill`, `goalLevel`, `goalNow`, `goalXp` | text, numbers, or null | The skill of the goal, the level to reach, the level now and the XP now |
 | `xpPerTick`, `xpPerHour`, `xpLeft`, `eta`, `rateSkill` | numbers, text | The XP rate, the XP to the goal, the time to the goal as text and the skill that the rate measures |
-| `spark` | list of numbers | Recent XP for each tick, oldest first, for the small chart |
 | `action` | text | The current action, or `"idle"` |
-| `training` | boolean | The bot gains XP now |
+| `ironman` | object | The Iron Man state of the account: `{ ironman, reason }`. Leave it out if you do not know it |
 | `death`, `outcome` | object or null | The last death and the last job result. `null` is valid |
 
 ## A board
@@ -85,7 +84,7 @@ The page refuses a file that has no `bots` list or no numeric `now`. The page al
 | `at` | time | When the publisher read the numbers. The clock of a run in the world runs on from here |
 | `target` | number or null | The Overall time of rank 1 |
 | `best` | object or null | Your best finished run: `{ account, times }` |
-| `runs` | list | Each run that is not over: `{ account, state, clock, times }`. `state` is `"playing"`, `"waiting"` or `"done"` |
+| `runs` | list | Each run that is not over: `{ account, state, clock, times, forecast }`. `state` is `"playing"`, `"waiting"` or `"done"`. `forecast` is `{ ticks, miss }`: the Overall time that you expect, and by how much such a forecast usually misses. Leave it out if you have none |
 
 `times` holds one entry for each board: its finish in ticks, or `null` while the board is open. The keys are the board names in lower case, with `questpoints` for Quest Points.
 

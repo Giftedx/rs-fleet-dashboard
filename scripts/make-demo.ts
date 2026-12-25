@@ -15,7 +15,7 @@ function demoRace(now: number) {
     return {
         at: now, target: 281_000,
         best: { account: 'DemoSlayer', times: Object.fromEntries(RACE_BOARDS.map((id, i) => [id, finish(i)])) },
-        runs: [{ account: 'DemoFighter', state: 'playing', clock, times: Object.fromEntries(RACE_BOARDS.map((id, i) => [id, i > 0 && i < 9 ? finish(i) + (i % 3 - 1) * 1_300 : null])) }],
+        runs: [{ account: 'DemoFighter', state: 'playing', clock, forecast: { ticks: 254_000, miss: 8_000 }, times: Object.fromEntries(RACE_BOARDS.map((id, i) => [id, i > 0 && i < 9 ? finish(i) + (i % 3 - 1) * 1_300 : null])) }],
     };
 }
 type Demo = { name: string; role: string; goal: string; skill: string; level: number; x: number; z: number; items: [number, string, number][]; online: boolean; ironman?: { ironman: boolean; reason: string }; equipment?: { slot: number; id: number; name: string; count: number }[] };
@@ -59,8 +59,8 @@ export function makeDemo(now: number) {
                 { board: d.skill, rank: 40 + i * 55, level: d.level, time: `${2 + i}h 5m`, delta: 3, since: now - 2 * hour, hist: [46 + i * 55, 43 + i * 55, 40 + i * 55] },
             ],
             ranksAt: now - 2 * minute, role: d.role, goal: d.goal, currentGoal: d.goal, goalSkill: d.skill, goalLevel: d.level + 1, goalNow: d.level, goalXp: xp,
-            xpPerTick: xpPerHour / 9000, xpPerHour, xpLeft, eta: `${Math.floor(xpLeft / xpPerHour * 60)}m 0s`, rateSkill: d.skill, spark: [0.8, 1, 0.9, 1.1, 1].map(f => Math.round(xpPerHour / 9000 * f * 10) / 10),
-            uptime: (40 + i * 25) * minute, action: d.online ? d.role : 'idle', death: null, seenInFeed: d.online, lastSeen: now - (d.online ? 4_000 : 3 * hour), outcome: null, training: d.online,
+            xpPerTick: xpPerHour / 9000, xpPerHour, xpLeft, eta: `${Math.floor(xpLeft / xpPerHour * 60)}m 0s`, rateSkill: d.skill,
+            uptime: (40 + i * 25) * minute, action: d.online ? d.role : 'idle', death: null, lastSeen: now - (d.online ? 4_000 : 3 * hour), outcome: null,
         };
     });
     const online = bots.filter(b => b.inWorld);
@@ -79,7 +79,6 @@ export function makeDemo(now: number) {
         }),
         rivals: BOARDS.slice(0, 3).map(board => ({ board, at: now - 2 * minute, ours: null, rows: [1, 2, 3, 4, 5].map(r => rival(board, r)) })),
         ironmanRivals: ['Overall', 'Slayer', 'Quest Points'].map(board => ({ board, at: now - 2 * minute, ours: board === 'Slayer' ? { rank: 1, name: 'DemoSlayer' } : null, rows: [1, 2, 3, 4, 5].map(r => rival(board, r)) })),
-        liveTops: BOARDS.length, liveTopsAt: now - 2 * minute,
         lookups: Object.fromEntries([1, 2, 3].map(r => [`rival${r}`, { name: `Rival${r}`, at: now - 2 * minute, rows: [{ board: 'Overall', rank: r, level: 1500 - r * 20, time: '4h 2m' }], online: false, x: null, z: null, plane: null, combat: null, lastSeen: null, worn: null, wornAt: null }])),
         contention: [{ side: 'demo', resource: 'knight:2662,3305', kind: 'knight', x: 2662, z: 3305, others: ['Player3', 'Player7'], ours: ['DemoThief'] }],
         farms: [],
@@ -87,7 +86,7 @@ export function makeDemo(now: number) {
         // Item name -> item id, for each item the bots hold: the page draws the icon from items.png.
         icons: Object.fromEntries(DEMO.flatMap(d => d.items.map(([id, name]) => [name, String(id)]))),
         results: bots.slice(0, 4).map((b, i) => ({ at: now - (i + 1) * 9 * minute, name: b.name, ok: i !== 2, text: i === 2 ? 'ran out of food' : b.goal })),
-        events: [], alerts: [],
+        events: [],
         economy: { farmers: [], goldPerTick: 0, itemExamine: { Feather: 'Used for fly fishing.' }, itemValues: { Feather: 3, 'Iron ore': 60, 'Willow logs': 25, 'Steel bar': 420 }, pricesAt: now - 5 * minute, trend: [],
             // What the market panel lists: the best ask and bid, the stock on offer, the mean trade price and the shop price.
             supplies: [

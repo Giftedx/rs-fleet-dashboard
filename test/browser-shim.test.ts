@@ -347,7 +347,7 @@ test('cold cache prefetch stores missing files in Cache API once and exposes in-
                 return Response.json([
                     { name: 'test', environment: 'test', revision: 300 },
                     { name: 'older', environment: 'live', revision: 289, timestamp: '2025-01-01' },
-                    { name: 'rs-sdk-289', environment: 'live', revision: 289, timestamp: '2025-01-02' },
+                    { name: 'rs-sdk-289', environment: 'live', revision: 289, timestamp: '2025-01-02', size: 8 },
                 ]);
             }
             if (url.endsWith('main_file_cache.dat')) return datPending;
@@ -365,8 +365,18 @@ test('cold cache prefetch stores missing files in Cache API once and exposes in-
     expect(ctx.__atlasCachePrefetch.files.has(idx0Url)).toBe(false);
     expect(ctx.__atlasCachePrefetch.files.has(datUrl)).toBe(true);
 
-    finishDat(new Response('dat-bytes', { status: 200 }));
+    // Resolve .dat and await all in-flight promises. The page can count its bytes: 8 unpacked ones, 4 on the line.
+    const progress = ctx.__atlasCachePrefetch.progress;
+    expect(progress).toEqual({ loaded: 0, total: 0 });
+    let feed!: ReadableStreamDefaultController;
+    finishDat(new Response(new ReadableStream({ start(c) { feed = c; } }), { status: 200, headers: { 'content-length': '4' } }));
+    feed.enqueue(new Uint8Array(6));
+    for (let i = 0; i < 50 && !progress.loaded; i++) await Bun.sleep(1);
+    expect(progress).toEqual({ loaded: 3, total: 4 });
+    feed.enqueue(new Uint8Array(2)); feed.close();
     const results = await Promise.all([...ctx.__atlasCachePrefetch.files.values()]);
+    for (let i = 0; i < 50 && progress.loaded < 4; i++) await Bun.sleep(1);
+    expect(progress).toEqual({ loaded: 4, total: 4 });
     expect(results).toContain(true);
     expect(await ctx.__atlasCachePrefetch.files.get(datUrl)).toBe(true);
     expect(ctx.__atlasCachePrefetch.files.has(idx2Url)).toBe(false);
@@ -588,6 +598,46 @@ test('fetchLivePlayerLookup uses per-request abort signals, deduplicates in-flig
     await api.fetch('/api/player?name=DemoIron');
     expect(ironmanCalls).toBe(2);
     expect(hiscoreCalls).toBe(44);
+});
+
+test('a name that no board has gives an empty list, and a board that does not answer gives no list', async () => {
+    let answer = (_: string) => Response.json({ player: null });
+    const { clock, api } = browser(async url => url.includes('/api/ironman/') ? new Response('', { status: 404 }) : url.includes('/api/hiscores') ? answer(url) : Response.json({ now: clock.now, bots: [], roster: [] }));
+    const look = async (name: string) => (await api.fetch('/api/player?name=' + name)).json();
+    expect((await look('Nosuchname9')).rows).toEqual([]);
+    // One board that fails could hold the name.
+    answer = url => url.includes('category=3&') ? new Response('', { status: 503 }) : Response.json({ player: null });
+    expect(await look('Nosuchname8')).toMatchObject({ rows: null, note: 'Live hiscores unavailable (offline or server unreachable).' });
+    answer = () => { throw Error('offline'); };
+    expect(await look('Nosuchname7')).toMatchObject({ rows: null, note: 'Live hiscores unavailable (offline or server unreachable).' });
+    answer = url => url.includes('category=3&') ? new Response('', { status: 503 }) : Response.json({ player: { rank: 5, level: 9, playtime: 1 } });
+    expect((await look('Known')).rows.length).toBeGreaterThan(0);
+});
+
+test('a data file that does not come says when the page tries again', async () => {
+    const nodes: Record<string, any> = {}, element = () => ({ style: {}, setAttribute() {}, remove() {}, querySelector: () => ({ style: {} }), appendChild() {} });
+    let fail = true;
+    const page = {
+        Response, AbortSignal, URLSearchParams, setTimeout, clearTimeout, setInterval: () => 0, clearInterval,
+        fetch: async () => { if (fail) throw Error('offline'); return Response.json({ now: Date.now(), hosted: { at: Date.now() - 12 * minute, kind: 'public' }, bots: [] }); },
+        location: { hostname: 'giftedx.github.io', pathname: '/rs-fleet-dashboard/', search: '' },
+        document: {
+            hidden: false, addEventListener() {}, removeEventListener() {}, head: element(), body: { appendChild(el: any) { nodes[el.id] = el; } }, documentElement: { classList: { toggle() {} } },
+            querySelector: () => ({ querySelector: () => null, insertBefore(el: any) { nodes[el.id] = el; } }), createElement: element, getElementById: (id: string) => nodes[id] ?? null,
+        },
+    };
+    const api = runInNewContext(source + '\n;globalThis', page), stream = new api.EventSource('/events');
+    // The stream asks for the file by itself first.
+    const poll = async () => { while (stream.polling) await Bun.sleep(1); await stream.tick(); };
+    try {
+        await poll();
+        expect(nodes['fleet-stale'].textContent).toBe('Fleet data did not load. Next try within 30 s.');
+        fail = false;
+        await poll();
+        fail = true;
+        await poll();
+        expect(nodes['fleet-stale'].textContent).toBe('Refresh failed. Next try within 30 s. The data are 12m old.');
+    } finally { stream.close(); }
 });
 
 test('toBase64 handles large payloads without stack overflow', () => {

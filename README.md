@@ -13,7 +13,7 @@ The page shows:
 - the hiscore ranks of each bot and the players above them
 - game results, alerts and market prices in a plugin sidebar
 
-<img src="docs/demo.png" alt="The dashboard with six demo bots: the world map, the minimap, the inventory, the chat box and the Fleet panel">
+<img src="docs/demo.png" alt="The dashboard with eight demo bots: the world map, the minimap, the inventory, the chat box and the Fleet panel">
 
 Run `bun run demo` for a local preview with sample data.
 
@@ -31,7 +31,7 @@ bun install
 bun run demo
 ```
 
-Open `http://127.0.0.1:3200`. The command writes `demo/public.json` with six made-up bots and serves the page with it. The picture above is this demo. The 3D view stays empty until you install the game cache (below).
+Open `http://127.0.0.1:3200`. The command writes `demo/public.json` with eight made-up bots and serves the page with it. The picture above is this demo. The 3D view stays empty until you install the game cache (below).
 
 ## Show your own bots
 
@@ -153,7 +153,7 @@ On `localhost`, `?control` shows the control view without a token. The page read
 
 | File | What it is |
 |---|---|
-| `site/index.html`, `*-shell.*`, `operations.*`, `xp-tracker.js` | The page |
+| `site/index.html`, `*-shell.*`, `operations.*`, `race.*`, `xp-tracker.js` | The page |
 | `site/shim.js` | Answers the requests of the page from `public.json`. Holds the sign-in and the command files |
 | `site/config.js` | The settings |
 | `site/viewer/` | The 3D view |
