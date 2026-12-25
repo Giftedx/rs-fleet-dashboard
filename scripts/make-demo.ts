@@ -8,6 +8,16 @@ import { join, resolve } from 'node:path';
 export const SKILLS = ['Attack', 'Defence', 'Strength', 'Hitpoints', 'Ranged', 'Prayer', 'Magic', 'Cooking', 'Woodcutting', 'Fletching', 'Fishing', 'Firemaking', 'Crafting', 'Smithing', 'Mining', 'Herblore', 'Agility', 'Thieving', 'Slayer', 'Stat19', 'Runecraft'];
 export const BOARDS = ['Overall', ...SKILLS.filter(s => !s.startsWith('Stat')), 'Quest Points'];
 
+// A speedrun of all hiscore boards on one clock. `times` has the ticks at which a board closed, or null while it is open.
+const RACE_BOARDS = ['overall', 'attack', 'defence', 'strength', 'hitpoints', 'ranged', 'prayer', 'magic', 'cooking', 'woodcutting', 'fletching', 'fishing', 'firemaking', 'crafting', 'smithing', 'mining', 'herblore', 'agility', 'thieving', 'slayer', 'runecraft', 'questpoints'];
+function demoRace(now: number) {
+    const finish = (i: number) => i === 0 ? 260_000 : 9_000 + i * 11_500, clock = 118_400;
+    return {
+        at: now, target: 281_000,
+        best: { account: 'DemoSlayer', times: Object.fromEntries(RACE_BOARDS.map((id, i) => [id, finish(i)])) },
+        runs: [{ account: 'DemoFighter', state: 'playing', clock, times: Object.fromEntries(RACE_BOARDS.map((id, i) => [id, i > 0 && i < 9 ? finish(i) + (i % 3 - 1) * 1_300 : null])) }],
+    };
+}
 type Demo = { name: string; role: string; goal: string; skill: string; level: number; x: number; z: number; items: [number, string, number][]; online: boolean; ironman?: { ironman: boolean; reason: string }; equipment?: { slot: number; id: number; name: string; count: number }[] };
 const DEMO: Demo[] = [
     { name: 'DemoMiner', role: 'mining', goal: 'mine iron at the Al Kharid mine', skill: 'Mining', level: 61, x: 3298, z: 3300, items: [[1271, 'Adamant pickaxe', 1], [440, 'Iron ore', 19]], online: true },
@@ -73,6 +83,7 @@ export function makeDemo(now: number) {
         lookups: Object.fromEntries([1, 2, 3].map(r => [`rival${r}`, { name: `Rival${r}`, at: now - 2 * minute, rows: [{ board: 'Overall', rank: r, level: 1500 - r * 20, time: '4h 2m' }], online: false, x: null, z: null, plane: null, combat: null, lastSeen: null, worn: null, wornAt: null }])),
         contention: [{ side: 'demo', resource: 'knight:2662,3305', kind: 'knight', x: 2662, z: 3305, others: ['Player3', 'Player7'], ours: ['DemoThief'] }],
         farms: [],
+        race: demoRace(now),
         // Item name -> item id, for each item the bots hold: the page draws the icon from items.png.
         icons: Object.fromEntries(DEMO.flatMap(d => d.items.map(([id, name]) => [name, String(id)]))),
         results: bots.slice(0, 4).map((b, i) => ({ at: now - (i + 1) * 9 * minute, name: b.name, ok: i !== 2, text: i === 2 ? 'ran out of food' : b.goal })),

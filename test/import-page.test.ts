@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { checkItemSheet, importPage, PAGE_FILES, rewrite, stampVersions, stampViewer } from '../scripts/import-page';
+import { checkItemSheet, importPage, PAGE_FILES, rewrite, settingsServer, stampVersions, stampViewer, withPolicy } from '../scripts/import-page';
 
 const work = mkdtempSync(join(tmpdir(), 'import-page-test-'));
 afterAll(() => rmSync(work, { recursive: true, force: true }));
@@ -148,6 +148,42 @@ describe('import rewrite', () => {
         expect(build()).not.toBe(first);
         writeFileSync(join(dir, 'shim.js'), 'no id');
         expect(() => stampViewer(dir)).toThrow('shim.js has no viewer build id');
+    });
+});
+
+test('the name list in site/api opens the 3D view, and a list that is not valid keeps it closed', () => {
+    const site = join(import.meta.dir, '..', 'site'), check = readFileSync(join(site, 'viewer', 'bridge.js'), 'utf8').match(/if \((!Array\.isArray\(list\).*)\)\r?\n\s*throw Error\("invalid name filter"\)/)?.[1];
+    const refused = new Function('list', `return ${check}`);
+    expect(refused(JSON.parse(readFileSync(join(site, 'api', 'hidden-names'), 'utf8')))).toBe(false);
+    expect(refused(['Some Name', 'h:0123abcd'])).toBe(false);
+    for (const list of [null, {}, 'Some Name', [1], ['a name that is too long'], ['h:12']]) expect(refused(list)).toBe(true);
+});
+
+describe('the content policy', () => {
+    const policyOf = (html: string) => html.match(/^<!doctype html><html lang="en"><head><meta http-equiv="Content-Security-Policy" content="([^"]+)">/)?.[1] ?? '';
+    const part = (policy: string, name: string) => policy.split('; ').find(p => p.startsWith(name + ' '))?.split(' ').slice(1) ?? [];
+    test('the page in site/ runs its own scripts only, and sends data only to GitHub and to the game server', () => {
+        const site = join(import.meta.dir, '..', 'site'), html = readFileSync(join(site, 'index.html'), 'utf8').replaceAll('\r\n', '\n'), policy = policyOf(html);
+        const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => `'sha256-${createHash('sha256').update(m[1]!).digest('base64')}'`);
+        expect(inline).toHaveLength(1);
+        expect(part(policy, 'script-src')).toEqual(["'self'", ...inline]);
+        expect(part(policy, 'connect-src')).toEqual(["'self'", 'https://api.github.com', 'https://rs-sdk.maxbittker.com', 'https://' + settingsServer(site)]);
+        expect(part(policy, 'object-src')).toEqual(["'none'"]);
+        // An address of another host in the head would be blocked, and it would tell that host who looks at the page.
+        expect(html.slice(0, html.indexOf('<body')).match(/(?:src|href)="https?:/g)).toBeNull();
+    });
+    test('a second pass replaces the policy, and a server of your own takes the place of the demo server', () => {
+        const page = '<!doctype html><html lang="en"><head></head><script>let a=1;\r\n</script>', one = withPolicy(page);
+        expect(withPolicy(one)).toBe(one);
+        expect(policyOf(one)).toContain(createHash('sha256').update('let a=1;\n').digest('base64'));
+        expect(part(policyOf(withPolicy(one, 'game.example.org:8443')), 'connect-src')).toEqual(["'self'", 'https://api.github.com', 'https://game.example.org:8443']);
+        expect(() => withPolicy(page, 'x"><script>')).toThrow('host name');
+        expect(() => withPolicy('<body></body>')).toThrow('<head>');
+        const dir = join(work, 'settings');
+        mkdirSync(dir, { recursive: true });
+        expect(settingsServer(dir)).toBe('rs-sdk-demo.fly.dev');
+        writeFileSync(join(dir, 'config.js'), "window.FLEET_CONFIG = { repo: '', server: 'game.example.org' };");
+        expect(settingsServer(dir)).toBe('game.example.org');
     });
 });
 

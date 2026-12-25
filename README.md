@@ -103,7 +103,7 @@ bun scripts/apply-config.ts
 ## Names in the 3D view
 
 - `site/api/our-names` is a JSON list of your bot names. The 3D view draws these names in gold.
-- `site/api/hidden-names` is a JSON list of names that the 3D view must not show. An entry is a name, or `h:` and the FNV-1a hash of the lower-case name as 8 hex digits.
+- `site/api/hidden-names` is a JSON list of names that the 3D view must not show. An entry is a name, or `h:` and the FNV-1a hash of the lower-case name as 8 hex digits. An empty list hides no name. If the file is missing or not valid, the 3D view stays closed.
 
 ## Host it on GitHub Pages
 

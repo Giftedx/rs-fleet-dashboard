@@ -72,7 +72,7 @@
         if (path === '/api/map') return { kind: 'file', file: 'map.bin' };
         // The 3D viewer is hosted next to the page (viewer/, a build of the rs-world fork); it streams
         // the public world feed itself and reads api/hidden-names and api/our-names as files beside the page.
-        if (path === '/api/viewer-health') return { kind: 'json', body: { available: true, url: 'viewer/?build=978135b2ad' + '&live=' + encodeURIComponent(gameDialAddress('wss://' + (SETTINGS.server || 'rs-sdk-demo.fly.dev') + '/worldfeed')), reason: null } };
+        if (path === '/api/viewer-health') return { kind: 'json', body: { available: true, url: 'viewer/?build=811bc954d9' + '&live=' + encodeURIComponent(gameDialAddress('wss://' + (SETTINGS.server || 'rs-sdk-demo.fly.dev') + '/worldfeed')), reason: null } };
         if (path === '/api/viewer-timing') return { kind: 'json', body: { ok: true } };
         if (path === '/api/reveal') return { kind: 'reveal' };
         if (path === '/api/our-names' || path === '/api/hidden-names') return { kind: 'json', body: [] };
@@ -144,7 +144,7 @@
                                 if (!r.ok) { results[idx] = null; continue; }
                                 const d = await r.json();
                                 const p = d && d.player;
-                                results[idx] = p && Number.isFinite(p.rank) ? { board, rank: p.rank, level: p.level, ticks: p.playtime ?? 0, time: formatTicks(p.playtime ?? 0) } : null;
+                                results[idx] = p && Number.isFinite(p.rank) ? { board, rank: p.rank, level: Number(p.level) || 0, ticks: Number(p.playtime) || 0, time: formatTicks(Number(p.playtime) || 0) } : null;
                             } catch { results[idx] = null; }
                         }
                     });

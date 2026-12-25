@@ -24,6 +24,7 @@ The page refuses a file that has no `bots` list or no numeric `now`. The page al
 | `rivals` | list | For a board, the top rows: `{ board, at, ours, rows }`. A row is `{ rank, name, level, ticks, fleet, online, x, z }` |
 | `lookups` | object | Player lookups that the page can answer, keyed by the lower-case name: `{ name, at, rows, online, x, z, plane, combat, lastSeen, worn, wornAt }`. A row is `{ board, rank, level, time }` |
 | `liveTops`, `liveTopsAt` | number, time | The count of boards with a fresh top row, and the time of that read |
+| `race` | object | A speedrun of all hiscore boards on one clock, for the Race panel. Leave it out if you have none. See below |
 | `contention` | list | Places where other players use the resource of a bot: `{ side, resource, kind, x, z, others, ours }` |
 | `farms` | list | Groups of other players with a series of names: `{ key, label, count, names, range, tiles, atSpots }` |
 | `icons` | object | Item name to item id (as text), for each item that a bot holds |
@@ -74,6 +75,19 @@ The page refuses a file that has no `bots` list or no numeric `now`. The page al
 - `top` is rank 1: `{ name, level, time, ticks, live, at }`.
 - `best` is your best bot on the board, or `null`: a rank row with `name`.
 - `gap` is the distance from `best` to `top`, or `null`: `{ kind, ahead, text, close }`. `close` is a number from 0 to 1.
+
+## The race
+
+`race` is `{ at, target, best, runs }`. The page counts in game ticks since the first login of the account.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `at` | time | When the publisher read the numbers. The clock of a run in the world runs on from here |
+| `target` | number or null | The Overall time of rank 1 |
+| `best` | object or null | Your best finished run: `{ account, times }` |
+| `runs` | list | Each run that is not over: `{ account, state, clock, times }`. `state` is `"playing"`, `"waiting"` or `"done"` |
+
+`times` holds one entry for each board: its finish in ticks, or `null` while the board is open. The keys are the board names in lower case, with `questpoints` for Quest Points.
 
 ## The control file and commands
 

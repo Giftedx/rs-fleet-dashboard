@@ -6,10 +6,11 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, write
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 
-export const PAGE_FILES = ['index.html', 'xp-tracker.js', 'client-shell.js', 'client-shell.css', 'client-viewer.css', 'map-shell.js', 'map-shell.css', 'operations.js', 'operations.css', 'items.json', 'RUNELITE-LICENSE.txt'];
+export const PAGE_FILES = ['index.html', 'xp-tracker.js', 'client-shell.js', 'client-shell.css', 'client-viewer.css', 'map-shell.js', 'map-shell.css', 'operations.js', 'operations.css', 'race.js', 'race.css', 'items.json', 'RUNELITE-LICENSE.txt'];
 export const ASSET_DIR = 'client-assets';
 // Dead PNG duplicates (worldmap.png, items.png) stay out of site/: the page loads worldmap.webp and items.webp.
-export const OPTIONAL_FILES: string[] = [];
+// Keep the site's theme for older exports. A dashboard with its own copy owns the shared styling.
+export const OPTIONAL_FILES: string[] = ['runelite-chrome.css'];
 export const OPTIONAL_DIRS = ['map-squares'];
 
 const VIEWER_CONTROLS = `
@@ -56,7 +57,7 @@ export function configureServer(html: string): string {
 export function rewrite(name: string, text: string): string {
     if (name === 'index.html') {
         // Every file of the page that the HTML names by an absolute path, in attributes and in script strings.
-        text = text.replace(/(href|src)="\/(map-shell|client-shell|operations|client-viewer|xp-tracker)\./g, '$1="$2.');
+        text = text.replace(/(href|src)="\/(map-shell|client-shell|operations|client-viewer|xp-tracker|race)\./g, '$1="$2.');
         text = text.replaceAll(`href="/${ASSET_DIR}/`, `href="${ASSET_DIR}/`);
         // The page stamps its sprite sheet with a query, so the match stops at the file name and keeps what follows.
         text = text.replace(/'\/(items\.png|items\.json)(?=['?])/g, "'$1");
@@ -91,6 +92,28 @@ export function stampVersions(html: string, dir: string): string {
         html = html.replace(/(['"])worldmap\.webp(?:\?v=[0-9a-f]+)?\1/g, `$1worldmap.webp?v=${mapHash}$1`);
     }
     return html;
+}
+/** The game server that site/config.js names. */
+export function settingsServer(site: string): string {
+    const path = join(site, 'config.js'), page: { FLEET_CONFIG?: { server?: string } } = {};
+    if (existsSync(path)) new Function('window', readFileSync(path, 'utf8'))(page);
+    return page.FLEET_CONFIG?.server || DEFAULT_SERVER;
+}
+// The page shows names and chat lines of other players, and a signed-in tab holds the owner's token. So only the page's
+// own files and its one inline script may run, and data goes only to GitHub and to the game server of config.js. A
+// browser hashes a script with LF line ends. The viewer frame is a document of its own: this policy does not cover it.
+export function withPolicy(html: string, server = DEFAULT_SERVER): string {
+    if (!/^[A-Za-z0-9.-]+(:\d+)?$/.test(server)) throw Error('config.js: server must be a host name, with a port if it needs one');
+    html = html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
+    const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => `'sha256-${createHash('sha256').update(m[1]!.replace(/\r\n?/g, '\n')).digest('base64')}'`);
+    // shim.js reads the demo server at its second address.
+    const hosts = ['https://api.github.com', ...(server === DEFAULT_SERVER ? ['https://rs-sdk.maxbittker.com'] : []), `https://${server}`];
+    const policy = [
+        "default-src 'self'", ["script-src 'self'", ...hashes].join(' '), "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "font-src 'self' data:",
+        `connect-src 'self' ${hosts.join(' ')}`, "frame-src 'self'", "worker-src 'self' blob:", "object-src 'none'", "base-uri 'self'", "form-action 'self'",
+    ].join('; ');
+    if (!html.includes('<head>')) throw Error('index.html has no <head> for the content policy');
+    return html.replace('<head>', () => `<head><meta http-equiv="Content-Security-Policy" content="${policy}">`);
 }
 // The viewer build in site/viewer/ has no versions on its links. Each script and style link in the
 // viewer's index.html gets a content hash. The build id in shim.js becomes the hash of that index.html, so the
@@ -177,7 +200,8 @@ export function importPage(from: string, to: string) {
     cpSync(assetSource, join(to, ASSET_DIR), { recursive: true });
     for (const [name, bytes] of hosted) writeFileSync(join(to, ASSET_DIR, name), bytes);
     stampViewer(to);
-    writeFileSync(join(to, 'index.html'), stampVersions(readFileSync(join(to, 'index.html'), 'utf8'), to));
+    // The version of the map picture stands in the inline script, so the hash of the policy comes last.
+    writeFileSync(join(to, 'index.html'), withPolicy(stampVersions(readFileSync(join(to, 'index.html'), 'utf8'), to), settingsServer(to)));
 }
 if (import.meta.main) {
     const from = resolve(process.argv[2] ?? '');

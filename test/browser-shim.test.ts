@@ -517,6 +517,19 @@ test('fetchLivePlayerLookup returns formatted time, bounds concurrency to 6, and
     expect(maxActive).toBeGreaterThan(1);
 });
 
+test('a hiscore answer with markup in its numbers becomes 0', async () => {
+    const bad = '<img src=x onerror=alert(1)>';
+    const { api } = browser(async url => {
+        if (url.includes('/api/ironman/')) return Response.json({ ironman: false });
+        if (url.includes('category=0&')) return Response.json({ player: { rank: 1, level: bad, playtime: bad } });
+        if (url.includes('/api/hiscores')) return Response.json({});
+        return Response.json({ now: 1, bots: [] });
+    });
+    const j = await (await api.fetch('/api/player?name=DemoRival')).json();
+    expect(j.rows).toMatchObject([{ board: 'Overall', rank: 1, level: 0, ticks: 0 }]);
+    expect(JSON.stringify(j)).not.toContain('<img');
+});
+
 test('fetchLivePlayerLookup uses per-request abort signals, deduplicates in-flight lookups, and caches hiscores without stale presence', async () => {
     const signals = new Set<AbortSignal>();
     let ironmanCalls = 0, hiscoreCalls = 0;

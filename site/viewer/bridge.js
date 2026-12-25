@@ -1,5 +1,5 @@
 (function installViewerBridge(host) {
-  let privacyReady = !1, renderReady = !1, feedConnected = null, failed = !1, announced = !1, heldRoster = null, heldRosterAt = 0, hiddenNames = new Set, publishedFollow = null, publishedWorldMap = !1, publishedCamera = "", freeCameraPolls = 0;
+  let privacyReady = !1, renderReady = !1, feedConnected = null, failed = !1, announced = !1, watch = null, heldRoster = null, heldRosterAt = 0, hiddenNames = new Set, publishedFollow = null, publishedWorldMap = !1, publishedCamera = "", freeCameraPolls = 0;
   const HIDDEN_ALIAS = "Hidden", hiddenHashes = new Set, learned = new Set;
   let filterLoaded = !1;
   const held = [], fnv = (value) => {
@@ -34,8 +34,8 @@
     host.parent.postMessage({ viewerState: { state, privacyReady, renderReady, feedConnected, detail } }, host.location.origin);
     if (state === "ready" && !announced) {
       announced = !0;
-      for (const restore of undo.splice(0))
-        restore();
+      if (!watch)
+        unpatchDraws();
     }
   }, fail = (detail) => {
     failed = !0;
@@ -91,7 +91,7 @@
     response.json = async () => {
       try {
         const list = await json();
-        if (!Array.isArray(list) || list.length < 1 || list.length > 64 || list.some((n) => typeof n !== "string" || !/^(?:[A-Za-z0-9_ -]{1,12}|h:[0-9a-f]{8})$/.test(n)))
+        if (!Array.isArray(list) || list.length > 64 || list.some((n) => typeof n !== "string" || !/^(?:[A-Za-z0-9_ -]{1,12}|h:[0-9a-f]{8})$/.test(n)))
           throw Error("invalid name filter");
         const names = list.filter((n) => !n.startsWith("h:"));
         for (const n of list)
@@ -115,15 +115,20 @@
     };
     return response;
   };
-  const context = new WeakMap, extensions = new WeakSet, mainCanvas = (gl) => gl.canvas?.tagName === "CANVAS" && gl.canvas.isConnected === !0 && gl.canvas.tabIndex === 0 && gl.canvas.width >= 32 && gl.canvas.height >= 32, record = (gl, count, instances) => {
-    if (failed || announced || !mainCanvas(gl) || !(count > 0 && instances > 0))
+  const context = new WeakMap, extensions = new Map, mainCanvas = (gl) => gl.canvas?.tagName === "CANVAS" && gl.canvas.isConnected === !0 && gl.canvas.tabIndex === 0 && gl.canvas.width >= 32 && gl.canvas.height >= 32, record = (gl, count, instances) => {
+    if (failed || announced && !watch || !mainCanvas(gl) || !(count > 0 && instances > 0))
+      return;
+    const screen = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING) === null;
+    if (screen && watch)
+      endWatch();
+    if (announced)
       return;
     let state = context.get(gl);
     if (!state) {
       state = { geometry: !1 };
       context.set(gl, state);
     }
-    if (gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING) !== null) {
+    if (!screen) {
       if (count > 6)
         state.geometry = !0;
     } else if (state.geometry) {
@@ -143,37 +148,73 @@
     undo.push(() => {
       object[key] = original;
     });
-  }, proto = glType.prototype;
-  for (const [key, countIndex, instanceIndex] of [["drawElements", 1, -1], ["drawArrays", 2, -1], ["drawElementsInstanced", 1, 4], ["drawArraysInstanced", 2, 3]])
-    patch(proto, key, (original) => function(...args) {
+  }, patchMultiDraw = (ext, gl) => {
+    for (const key of ["multiDrawElementsInstancedWEBGL", "multiDrawArraysInstancedWEBGL"])
+      patch(ext, key, (draw) => function(...args) {
+        const result = draw.apply(this, args), arrays = key.includes("Arrays"), counts = args[arrays ? 3 : 1], instances = args[arrays ? 5 : 6], countOffset = args[arrays ? 4 : 2], instanceOffset = args[arrays ? 6 : 7], draws = args[arrays ? 7 : 8];
+        if (countOffset === 0 && instanceOffset === 0 && counts && instances)
+          for (let i = 0;i < Math.min(Number(draws), counts.length); i++)
+            record(gl, Number(counts[i]), Number(instances[i]));
+        return result;
+      });
+  }, patchDraws = () => {
+    const proto = glType.prototype;
+    for (const [key, countIndex, instanceIndex] of [["drawElements", 1, -1], ["drawArrays", 2, -1], ["drawElementsInstanced", 1, 4], ["drawArraysInstanced", 2, 3]])
+      patch(proto, key, (original) => function(...args) {
+        const result = original.apply(this, args);
+        record(this, Number(args[countIndex]), instanceIndex < 0 ? 1 : Number(args[instanceIndex]));
+        return result;
+      });
+    patch(proto, "clear", (original) => function(...args) {
       const result = original.apply(this, args);
-      record(this, Number(args[countIndex]), instanceIndex < 0 ? 1 : Number(args[instanceIndex]));
+      if (this.getParameter(this.DRAW_FRAMEBUFFER_BINDING) !== null) {
+        const state = context.get(this);
+        if (state)
+          state.geometry = !1;
+      }
       return result;
     });
-  patch(proto, "clear", (original) => function(...args) {
-    const result = original.apply(this, args);
-    if (this.getParameter(this.DRAW_FRAMEBUFFER_BINDING) !== null) {
-      const state = context.get(this);
-      if (state)
-        state.geometry = !1;
-    }
-    return result;
-  });
-  patch(proto, "getExtension", (original) => function(name) {
-    const ext = original.call(this, name), gl = this;
-    if (ext && /multi_draw/i.test(name) && !extensions.has(ext)) {
-      extensions.add(ext);
-      for (const key of ["multiDrawElementsInstancedWEBGL", "multiDrawArraysInstancedWEBGL"])
-        patch(ext, key, (draw) => function(...args) {
-          const result = draw.apply(this, args), arrays = key.includes("Arrays"), counts = args[arrays ? 3 : 1], instances = args[arrays ? 5 : 6], countOffset = args[arrays ? 4 : 2], instanceOffset = args[arrays ? 6 : 7], draws = args[arrays ? 7 : 8];
-          if (countOffset === 0 && instanceOffset === 0 && counts && instances)
-            for (let i = 0;i < Math.min(Number(draws), counts.length); i++)
-              record(gl, Number(counts[i]), Number(instances[i]));
-          return result;
-        });
-    }
-    return ext;
-  });
+    patch(proto, "getExtension", (original) => function(name) {
+      const ext = original.call(this, name);
+      if (ext && /multi_draw/i.test(name) && !extensions.has(ext)) {
+        extensions.set(ext, this);
+        patchMultiDraw(ext, this);
+      }
+      return ext;
+    });
+    for (const [ext, gl] of extensions)
+      patchMultiDraw(ext, gl);
+  }, unpatchDraws = () => {
+    for (const restore of undo.splice(0))
+      restore();
+  };
+  patchDraws();
+  const FRAME_WAIT_MS = 3000, endWatch = () => {
+    watch = null;
+    if (announced)
+      unpatchDraws();
+  }, watchFrames = () => {
+    if (failed || watch)
+      return;
+    const own = watch = {};
+    if (announced)
+      patchDraws();
+    let last = 0, waited = 0;
+    const step = (now) => {
+      if (failed || watch !== own)
+        return;
+      if (last)
+        waited += Math.min(250, now - last);
+      last = now;
+      if (waited < FRAME_WAIT_MS) {
+        host.requestAnimationFrame(step);
+        return;
+      }
+      endWatch();
+      fail(renderReady ? "The 3D view stopped after an error." : "The 3D view could not load.");
+    };
+    host.requestAnimationFrame(step);
+  };
   let botGround = [], groundVersion = 0, respawnWatch = new Set, mainFeed = null, depletedArea = null;
   const depleted = new Map;
   let depletedSent = !1;
@@ -691,15 +732,14 @@
       host.parent.postMessage({ atlasStep: event.key === "]" ? 1 : -1 }, host.location.origin);
   }, !0);
   host.addEventListener("error", (event) => {
-    if (/^ResizeObserver loop/.test(String(event?.message ?? "")))
-      return;
-    fail("The 3D viewer reported an error; use the 2D map.");
+    if (!/^ResizeObserver loop/.test(String(event?.message ?? "")))
+      watchFrames();
   });
-  host.document?.addEventListener?.("webglcontextlost", () => fail("The 3D view lost its graphics context."), !0);
   host.addEventListener("unhandledrejection", (event) => {
     if (event.reason?.name !== "AbortError")
-      fail("The 3D viewer could not finish loading; use the 2D map.");
+      watchFrames();
   });
+  host.document?.addEventListener?.("webglcontextlost", () => fail("The 3D view lost its graphics context."), !0);
   host.setInterval?.(() => {
     if (!privacyReady || !renderReady || failed || host.parent === host)
       return;
