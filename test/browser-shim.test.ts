@@ -106,7 +106,7 @@ test('imported owner-aware scripts wait for the shim before initializing, in doc
     const ready = new Promise<void>(resolve => { finishLogin = resolve; });
     const order: string[] = [];
     const viewer = new EventTarget();
-    const frame = Object.assign(new EventTarget(), { contentDocument: {}, contentWindow: viewer });
+    const frame = Object.assign(new EventTarget(), { contentDocument: { readyState: 'complete', URL: 'https://page.test/viewer/' }, contentWindow: viewer });
     const page = { FleetShim: { ready }, order, window: new EventTarget(), $: () => frame };
     const shell = `order.push('shell');
   window.addEventListener('keydown',e=>{
@@ -121,6 +121,29 @@ test('imported owner-aware scripts wait for the shim before initializing, in doc
     expect(order).toEqual(['shell', 'operations']);
     viewer.dispatchEvent(new Event('keydown'));
     expect(order).toEqual(['shell', 'operations', 'keydown']);
+});
+
+// The bridge stops the keys that it answers itself: F5, the wall, the next account. Behind the page it comes too late.
+test('in the viewer frame a key reaches the bridge before the page, at each stage of the load', async () => {
+    const shell = "  window.addEventListener('keydown',e=>{\n    order.push('page');\n  },true);\n  window.atlasClient={};";
+    const visit = async (readyState: string, URL: string, bridgeStands: boolean) => {
+        const order: string[] = [], ready = Promise.resolve(), viewer = new EventTarget(), contentDocument = { readyState, URL };
+        const frame = Object.assign(new EventTarget(), { contentDocument, contentWindow: viewer });
+        const bridge = () => viewer.addEventListener('keydown', () => { order.push('bridge'); }, true);
+        if (bridgeStands) bridge();
+        runInNewContext(rewrite('client-shell.js', shell), { FleetShim: { ready }, order, window: new EventTarget(), $: () => frame });
+        await ready;
+        if (!bridgeStands) {
+            bridge();
+            Object.assign(contentDocument, { readyState: 'complete', URL: 'https://page.test/viewer/' });
+            frame.dispatchEvent(new Event('load'));
+        }
+        viewer.dispatchEvent(new Event('keydown'));
+        return order;
+    };
+    expect(await visit('complete', 'about:blank', false)).toEqual(['bridge', 'page']);
+    expect(await visit('loading', 'https://page.test/viewer/', false)).toEqual(['bridge', 'page']);
+    expect(await visit('complete', 'https://page.test/viewer/', true)).toEqual(['bridge', 'page']);
 });
 
 test('the browser shim returns JSON for a valid player name inherited from Object.prototype', async () => {

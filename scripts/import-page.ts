@@ -28,7 +28,9 @@ const VIEWER_CONTROLS = `
     render();
   }
   function bindViewerControls(){
-    if(!gameFrame.contentDocument)return;
+    // The bridge of the viewer must get each key first, so the page waits until the viewer document has loaded.
+    const view=gameFrame.contentDocument;
+    if(view?.readyState!=='complete'||view.URL==='about:blank')return;
     gameFrame.contentWindow.addEventListener('keydown',gameKeys,true);
     gameFrame.contentWindow.addEventListener('atlasCameraReleased',releaseCamera);
   }
