@@ -6,10 +6,22 @@
 // A first visit downloads the viewer's cache files (about 10 MB). The viewer asks for them only after its frame has
 // loaded and its main script has run. This starts the download with the page, stores each fetched file into Cache API,
 // and shares the in-flight promises via globalThis.__atlasCachePrefetch so earlyCacheScript and CacheFiles.ts never
-// issue a duplicate download on cold load.
+// issue a duplicate download on cold load. `progress` counts the world file, most of these bytes, for the page to show.
 (function () {
     if (typeof document === 'undefined' || !document.baseURI || typeof caches === 'undefined' || typeof fetch !== 'function') return;
-    const files = (globalThis.__atlasCachePrefetch && globalThis.__atlasCachePrefetch.files) || new Map();
+    const files = (globalThis.__atlasCachePrefetch && globalThis.__atlasCachePrefetch.files) || new Map(), progress = { loaded: 0, total: 0 };
+    // Content-Length counts the packed bytes on the line, and the body gives the unpacked ones: `size` in all.
+    async function count(copy, size) {
+        const total = Number(copy.headers.get('Content-Length')) || size, reader = copy.body.getReader();
+        progress.total = total;
+        for (let got = 0; ;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            got += value.length;
+            progress.loaded = Math.min(total, Math.round(total * got / size));
+        }
+        progress.loaded = total;
+    }
     const CACHE_FILES = ['main_file_cache.dat', 'main_file_cache.idx0', 'main_file_cache.idx1', 'main_file_cache.idx2', 'main_file_cache.idx3', 'main_file_cache.idx4'];
     const ready = (async () => {
         const base = new URL('viewer/caches/', document.baseURI);
@@ -35,6 +47,7 @@
                     files.delete(url);
                     return false;
                 }
+                if (url.endsWith('.dat') && list[0].size > 0) count(r.clone(), list[0].size).catch(() => { progress.total = 0; });
                 await store.put(url, r);
                 return true;
             }).catch(() => {
@@ -44,7 +57,7 @@
             files.set(url, p);
         }
     })().catch(() => {});
-    globalThis.__atlasCachePrefetch = { ready, files };
+    globalThis.__atlasCachePrefetch = { ready, files, progress };
 })();
 (function (global) {
     // config.js (loaded before this file) names the GitHub repository that holds the data and takes the commands.
@@ -73,7 +86,6 @@
         // The 3D viewer is hosted next to the page (viewer/, a build of the rs-world fork); it streams
         // the public world feed itself and reads api/hidden-names and api/our-names as files beside the page.
         if (path === '/api/viewer-health') return { kind: 'json', body: { available: true, url: 'viewer/?build=97f108c3de' + '&live=' + encodeURIComponent(gameDialAddress('wss://' + (SETTINGS.server || 'rs-sdk-demo.fly.dev') + '/worldfeed')), reason: null } };
-        if (path === '/api/viewer-timing') return { kind: 'json', body: { ok: true } };
         if (path === '/api/reveal') return { kind: 'reveal' };
         if (path === '/api/our-names' || path === '/api/hidden-names') return { kind: 'json', body: [] };
         if (path === '/api/gear-catalog') return { kind: 'json', body: [] };
@@ -134,24 +146,27 @@
                 const useIm = ironman && ironman.ironman === true ? '&ironman=1' : '';
                 try {
                     const results = new Array(HISCORE_CATEGORIES.length);
-                    let next = 0;
+                    let next = 0, failed = 0;
                     const workers = Array.from({ length: Math.min(6, HISCORE_CATEGORIES.length) }, async () => {
                         while (next < HISCORE_CATEGORIES.length) {
                             const idx = next++;
                             const [cat, board] = HISCORE_CATEGORIES[idx];
                             try {
                                 const r = await fetch0(host + '/api/hiscores?category=' + cat + '&profile=main' + useIm + '&limit=1&player=' + q, reqOpts());
-                                if (!r.ok) { results[idx] = null; continue; }
+                                if (!r.ok) { failed++; continue; }
                                 const d = await r.json();
-                                const p = d && d.player;
+                                // The service says "player": null for a name that the board does not hold.
+                                if (!d || d.player === undefined) { failed++; continue; }
+                                const p = d.player;
                                 results[idx] = p && Number.isFinite(p.rank) ? { board, rank: p.rank, level: Number(p.level) || 0, ticks: Number(p.playtime) || 0, time: formatTicks(Number(p.playtime) || 0) } : null;
-                            } catch { results[idx] = null; }
+                            } catch { failed++; }
                         }
                     });
                     await Promise.all(workers);
                     const rows = results.filter(Boolean);
-                    if (rows.length || ironman) {
-                        const entry = { at: Date.now(), rows: rows.length ? rows : null, ironman, note: rows.length ? (useIm ? 'Live Iron Man hiscores.' : 'Live all-players hiscores.') : base.note };
+                    // An empty list says that each board answered and none has the name.
+                    if (rows.length || ironman || !failed) {
+                        const known = rows.length || !failed, entry = { at: Date.now(), rows: known ? rows : null, ironman, note: known ? (useIm ? 'Live Iron Man hiscores.' : 'Live all-players hiscores.') : base.note };
                         if (rows.length) setLookupCache(key, entry);
                         return entry;
                     }
@@ -480,9 +495,9 @@
             bar = document.createElement('div'); bar.id = 'fleet-stale'; bar.setAttribute('role', 'status');
             document.body.appendChild(bar);
         }
-        const when = age?.stale ? new Date(age.at).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '';
-        const message = authError || (snapshotError ? (age ? 'Fleet refresh failed. Showing the last snapshot (' + age.text + ' old).' :
-            'Fleet snapshot unavailable. Retrying automatically.') :
+        const next = (signedIn() ? CONFIG.controlPollMs : CONFIG.publicPollMs) / 1000, when = age?.stale ? new Date(age.at).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '';
+        const message = authError || (snapshotError ? (age ? 'Refresh failed. Next try within ' + next + ' s. The data are ' + age.text + ' old.' :
+            'Fleet data did not load. Next try within ' + next + ' s.') :
             'Fleet snapshot is ' + age.text + ' old. The world feed updates separately.');
         if (bar.textContent !== message) bar.textContent = message;
         const tip = [message, snapshotError, when].filter(Boolean).join(' ');
