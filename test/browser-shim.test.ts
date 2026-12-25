@@ -267,7 +267,7 @@ test('a public collector warning survives clock framing and clears in the actual
         ...(failed ? { stateError: warning } : {}),
     }));
     const html = siteHtml;
-    const consumer = html.slice(html.indexOf('function connectionState(){'), html.indexOf("$('#inspector').addEventListener"));
+    const start = html.indexOf('function connectionState(){'), consumer = html.slice(start, html.indexOf("\n$('#", start));
     expect(consumer).toContain('function connectionState(){');
     const raw = { textContent: '', className: '', title: '' }, visible = { ...raw };
     let frozen = false;
