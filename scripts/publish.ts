@@ -165,8 +165,8 @@ export function buildState(now: number, server: string, names: string[], roster:
         map: { x0: 2368, z0: 2880, w: 640, h: 416, scale: 2, ready: false },
         roster: roster.map(r => [r[1], r[2], r[3], r[4], r[5]]), bots, boards, rivals, ironmanRivals,
         lookups: {}, contention: [], farms: [], icons: {}, results: [], events: [],
-        economy: { farmers: [], goldPerTick: 0, itemExamine: {}, itemValues: {}, pricesAt: null, supplies: [], trend: [] },
-        coordination: { agents: [], available: false, counts: { running: 0, pending: 0, succeeded: 0, failed: 0 }, fresh: false, paused: false, tasks: [] },
+        economy: { pricesAt: null, itemPricesById: {}, itemPricesByName: {}, itemExamineById: {}, itemExamineByName: {}, itemValues: {}, supplies: [] },
+        coordination: { agents: [], available: false, counts: { running: 0, pending: 0, failed: 0 }, fresh: false, paused: false, tasks: [] },
         fleetSides: { at: now, sides: [{ side: 'fleet', at: now, late: false, accounts: bots.map(b => ({ name: b.name, at: b.at, total: b.skills.reduce((a, s) => a + s.level, 0) })) }] },
     };
 }

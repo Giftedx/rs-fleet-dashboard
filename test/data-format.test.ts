@@ -11,14 +11,20 @@ const documented = (heading: string) => {
     const section = doc.split(/^## /m).find(part => part.startsWith(heading + '\n')) ?? '';
     return [...section.matchAll(/^\| (`[^|]+`) \|/gm)].flatMap(row => [...row[1]!.matchAll(/`(\w+)`/g)].map(key => key[1]!));
 };
+/** The page reads `something.key`. */
+const unread = (keys: string[]) => [...new Set(keys)].filter(key => !new RegExp(`[\\w\\])]\\??\\.${key}\\b`).test(page));
 const botKeys = (bots: object[]) => [...new Set(bots.flatMap(bot => Object.keys(bot)))];
 
 test('the page reads each key that the data format names', () => {
     for (const heading of ['Top level', 'A bot', 'The race']) {
         const keys = documented(heading);
         expect(keys.length).toBeGreaterThan(3);
-        expect(keys.filter(key => !new RegExp(`\\.${key}\\b`).test(page))).toEqual([]);
+        expect(unread(keys)).toEqual([]);
     }
+    // The keys inside an object, such as `{ at, kind }`.
+    const shapes = [...doc.matchAll(/`\{ ([\w, ]+) \}`/g)].map(shape => shape[1]!.split(', '));
+    expect(shapes.length).toBeGreaterThan(20);
+    expect(unread(shapes.flat())).toEqual([]);
 });
 
 test('the demo sends each key that the data format names, and no other', () => {

@@ -30,6 +30,16 @@ const DEMO: Demo[] = [
     { name: 'DemoAgility', role: 'agility', goal: 'run the Werewolf Agility Course', skill: 'Agility', level: 65, x: 3538, z: 9873, items: [[4202, 'Ring of charos', 1], [379, 'Lobster', 6]], equipment: [{ slot: 12, id: 4202, name: 'Ring of charos', count: 1 }], online: true },
 ];
 
+/** What the market panel lists: the best ask and bid, the stock on offer, the mean trade price and the shop price. */
+const SUPPLIES = [
+    { id: 314, name: 'Feather', ask: 4, bid: 3, stock: 12400, vwap: 3.4, base: 2 },
+    { id: 440, name: 'Iron ore', ask: 65, bid: 58, stock: 830, vwap: 60.2, base: 17 },
+    { id: 1519, name: 'Willow logs', ask: 28, bid: 24, stock: 2150, vwap: 25.1, base: 40 },
+    { id: 2353, name: 'Steel bar', ask: 440, bid: 410, stock: 96, vwap: 421.5, base: 100 },
+];
+const VALUES: [number, string, number][] = [[314, 'Feather', 3], [440, 'Iron ore', 60], [1271, 'Adamant pickaxe', 3200], [1519, 'Willow logs', 25], [2353, 'Steel bar', 420]];
+const PRICES = VALUES.map(([id, name, value]) => { const offer = SUPPLIES.find(s => s.id === id); return { id, name, value, ask: offer?.ask ?? null, bid: offer?.bid ?? null }; });
+
 /** XP at the start of a level on the curve of the rs-sdk demo server, which the page uses too (site/xp-tracker.js). */
 export function xpFor(level: number) {
     let points = 0;
@@ -53,7 +63,7 @@ export function makeDemo(now: number) {
             skills, quests: [{ id: 7333, name: "Cook's Assistant", state: i % 2 ? 'complete' : 'not started' }, { id: 7344, name: 'Sheep Shearer', state: 'not started' }, { id: 12129, name: 'Creature of Fenkenstrain', state: d.skill === 'Agility' || d.skill === 'Slayer' ? 'complete' : 'not started' }], questsAt: now - minute,
             equipment: d.equipment ?? [], equipmentObserved: true,
             ...(d.ironman ? { ironman: d.ironman } : {}),
-            inventory: d.items.map(([id, name, count]) => ({ id, baseId: id, name, count })),
+            inventory: d.items.map(([id, name, count], slot) => ({ slot, id, baseId: id, name, count })),
             ranks: [
                 { board: 'Overall', rank: 900 + i * 410, level: total, time: `${3 + i}h ${10 + i * 7}m`, delta: 12 - i, since: now - 5 * hour, hist: [940 + i * 410, 921 + i * 410, 900 + i * 410] },
                 { board: d.skill, rank: 40 + i * 55, level: d.level, time: `${2 + i}h 5m`, delta: 3, since: now - 2 * hour, hist: [46 + i * 55, 43 + i * 55, 40 + i * 55] },
@@ -67,7 +77,7 @@ export function makeDemo(now: number) {
     const rival = (board: string, rank: number) => ({ rank, name: `Rival${rank}`, level: board === 'Overall' ? 1500 - rank * 20 : 99 - rank, ticks: 30_000 + rank * 1_500, fleet: false, online: false, x: null, z: null });
     return {
         now, snapshotAt: new Date(now).toISOString(), pageVersion: 1, hosted: { at: now, kind: 'public' },
-        world: { players: online.length + 12, tick: 120_000, tickAt: now - 200, tickMs: 400, connected: true, rev: 289 }, worldPlayers: online.length + 12,
+        world: { players: online.length + 12, tick: 120_000, tickAt: now - 200, tickMs: 400, connected: true }, worldPlayers: online.length + 12,
         map: { x0: 2368, z0: 2880, w: 640, h: 416, scale: 2, ready: false },
         // Everyone in the world: [name, x, z, level, combat].
         roster: [...online.map(b => [b.name, b.pos.x, b.pos.z, 0, b.combat]), ...Array.from({ length: 12 }, (_, i) => [`Player${i + 1}`, 3200 + i * 7, 3210 + i * 11, 0, 3 + i * 8])],
@@ -87,16 +97,14 @@ export function makeDemo(now: number) {
         icons: Object.fromEntries(DEMO.flatMap(d => d.items.map(([id, name]) => [name, String(id)]))),
         results: bots.slice(0, 4).map((b, i) => ({ at: now - (i + 1) * 9 * minute, name: b.name, ok: i !== 2, text: i === 2 ? 'ran out of food' : b.goal })),
         events: [],
-        economy: { farmers: [], goldPerTick: 0, itemExamine: { Feather: 'Used for fly fishing.' }, itemValues: { Feather: 3, 'Iron ore': 60, 'Willow logs': 25, 'Steel bar': 420 }, pricesAt: now - 5 * minute, trend: [],
-            // What the market panel lists: the best ask and bid, the stock on offer, the mean trade price and the shop price.
-            supplies: [
-                { id: 314, name: 'Feather', ask: 4, bid: 3, stock: 12400, vwap: 3.4, base: 2 },
-                { id: 440, name: 'Iron ore', ask: 65, bid: 58, stock: 830, vwap: 60.2, base: 17 },
-                { id: 1519, name: 'Willow logs', ask: 28, bid: 24, stock: 2150, vwap: 25.1, base: 40 },
-                { id: 2353, name: 'Steel bar', ask: 440, bid: 410, stock: 96, vwap: 421.5, base: 100 }
-            ]
+        economy: {
+            pricesAt: now - 5 * minute, supplies: SUPPLIES,
+            itemPricesById: Object.fromEntries(PRICES.map(({ id, ...price }) => [id, price])),
+            itemPricesByName: Object.fromEntries(PRICES.map(({ id, ...price }) => [price.name.toLowerCase(), price])),
+            itemExamineById: { 314: 'Used for fly fishing.' }, itemExamineByName: { feather: 'Used for fly fishing.' },
+            itemValues: Object.fromEntries(PRICES.map(price => [price.name, price.value])),
         },
-        coordination: { agents: [], available: false, counts: { running: 0, pending: 0, succeeded: 0, failed: 0 }, fresh: false, paused: false, tasks: [] },
+        coordination: { agents: [], available: false, counts: { running: 0, pending: 0, failed: 0 }, fresh: false, paused: false, tasks: [] },
         fleetSides: { at: now, sides: [{ side: 'demo', at: now, late: false, accounts: bots.map(b => ({ name: b.name, at: b.at, total: b.skills.reduce((a, s) => s.name.startsWith('Stat') ? a : a + s.level, 0) })) }] },
     };
 }

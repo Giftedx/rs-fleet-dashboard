@@ -16,7 +16,7 @@ The page refuses a file that has no `bots` list or no numeric `now`. The page al
 | `hosted` | object | `{ at, kind }`. `at` is the time of the file. `kind` is `"public"`. The page shows a red bar when `at` is more than 15 minutes old |
 | `snapshotAt` | ISO date text | When the publisher last read the hiscores |
 | `pageVersion` | number | A number that changes when you deploy a new page |
-| `world` | object | `{ players, tick, tickAt, tickMs, connected, rev }`: the player count, the game tick, its time, the tick length in ms, the state of the feed and the cache revision |
+| `world` | object | `{ players, tick, tickAt, tickMs, connected }`: the player count, the game tick, its time, the tick length in ms and the state of the feed |
 | `worldPlayers` | number | The count of players in the world |
 | `roster` | list | One row for each player in the world: `[name, x, z, level, combat]` |
 | `bots` | list | One object for each bot. See below |
@@ -26,12 +26,12 @@ The page refuses a file that has no `bots` list or no numeric `now`. The page al
 | `lookups` | object | Player lookups that the page can answer, keyed by the lower-case name: `{ name, at, rows, online, x, z, plane, combat, lastSeen, worn, wornAt }`. A row is `{ board, rank, level, time }` |
 | `race` | object | A speedrun of all hiscore boards on one clock, for the Race panel. Leave it out if you have none. See below |
 | `contention` | list | Places where other players use the resource of a bot: `{ side, resource, kind, x, z, others, ours }` |
-| `farms` | list | Groups of other players with a series of names: `{ key, label, count, names, range, tiles, atSpots }` |
+| `farms` | list | Groups of other players with a series of names: `{ key, label, count, names, range, tiles }` |
 | `icons` | object | Item name to item id (as text), for each item that a bot holds |
 | `results` | list | Finished jobs, newest first: `{ at, name, ok, text }` |
 | `events` | list | Messages for the chat box: `{ at, name, text }`. An empty list is valid |
-| `economy` | object | `{ farmers, goldPerTick, itemExamine, itemValues, pricesAt, supplies, trend }`. `itemValues` is item name to price. `itemExamine` is item name to examine text. A supply is `{ id, name, ask, bid, stock, vwap, base }` |
-| `coordination` | object | The job queue: `{ agents, available, counts, fresh, paused, tasks }`. `counts` is `{ running, pending, succeeded, failed }`. Send `available: false` when you have no queue |
+| `economy` | object | `{ pricesAt, itemPricesById, itemPricesByName, itemExamineById, itemExamineByName, itemValues, supplies }`. A price is `{ name, value, ask, bid }`. The two tables of prices and the two of examine texts have the item id or the lower-case item name as the key. `itemValues` is item name to value, for the items on the ground. A supply is a row of the market panel: `{ id, name, ask, bid, stock, vwap, base }` |
+| `coordination` | object | The job queue: `{ agents, available, counts, fresh, paused, tasks }`. `counts` is `{ running, pending, failed }`. Send `available: false` when you have no queue |
 | `fleetSides` | object | `{ at, sides }`. A side is one machine that runs bots: `{ side, at, late, accounts }`. An account is `{ name, at, total }` |
 | `map` | object | `{ x0, z0, w, h, scale, ready }`. Send `ready: false` unless you also publish `map.bin` |
 
@@ -55,7 +55,7 @@ The page refuses a file that has no `bots` list or no numeric `now`. The page al
 | `skills` | list | 21 rows in the order of the server: `{ name, level, currentLevel, xp }` |
 | `quests`, `questsAt` | list, time | `{ id, name, state }` for each quest. `state` is `"not started"`, `"started"` or `"complete"` |
 | `equipment`, `equipmentObserved` | list, boolean | The worn items. `equipmentObserved` is false until the publisher has read them |
-| `inventory` | list | `{ id, baseId, name, count }` for each stack |
+| `inventory` | list | `{ slot, id, baseId, name, count }` for each stack. `slot` is the place from 0 to 27 |
 | `ranks`, `ranksAt` | list, time | The hiscore rows of the bot: `{ board, rank, level, time, delta, since, hist }`. `hist` is a list of earlier ranks, oldest first |
 | `role` | text | The job type, such as `"mining"` |
 | `goal`, `currentGoal` | text | What the bot does, in words |
