@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-YwjA6aYGWyq9icHO1oO9ZcKi+cjMDc55FYNecCtnvwk='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://api.github.com https://rs-sdk.maxbittker.com https://rs-sdk-demo.fly.dev; frame-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'"><base href="./"><script src="config.js?v=be4219ddf2"></script><script src="shim.js?v=2beaf9bfe4"></script><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<!doctype html><html lang="en"><head><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-vLA6Z7Gh+jum2KRM2bU0VsNF5zJwaGqop4s0J+V9jlY='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://api.github.com https://rs-sdk.maxbittker.com https://rs-sdk-demo.fly.dev; frame-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'"><base href="./"><script src="config.js?v=be4219ddf2"></script><script src="shim.js?v=2beaf9bfe4"></script><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>RuneLite — Swarm</title>
 <meta name="description" content="Watch a bot team play live on the rs-sdk demo world in 3D, with its hiscores, skills and gear.">
 <meta property="og:title" content="RuneLite — Swarm">
@@ -62,7 +62,7 @@ body{background:radial-gradient(ellipse at top,#343023,#171613 70%)}
 @media(min-width:1000px){.fleet-columns,.fleet-row{grid-template-columns:minmax(0,1.2fr) minmax(0,.8fr) 58px 45px 42px}.work-metric{font-size:12px;color:var(--gold);white-space:nowrap}}
 #latest-gain{color:var(--win);border-color:#68745a;max-width:30%;font-size:11px;padding:2px 6px;flex:none}
 @media(max-width:1199px){#latest-gain{display:none}}
-</style><link rel="stylesheet" href="map-shell.css?v=ebd89e0e82"><link rel="stylesheet" href="client-shell.css?v=1969770679"><link rel="stylesheet" href="operations.css?v=294e9bdd47"><link rel="stylesheet" href="race.css?v=5b7d2f14e1"><link rel="stylesheet" href="runelite-chrome.css?v=59e4fbc597"></head><body><div class="app">
+</style><link rel="stylesheet" href="map-shell.css?v=ebd89e0e82"><link rel="stylesheet" href="client-shell.css?v=c7645a3934"><link rel="stylesheet" href="operations.css?v=ee09be8646"><link rel="stylesheet" href="race.css?v=f14a7209ef"><link rel="stylesheet" href="runelite-chrome.css?v=59e4fbc597"></head><body><div class="app">
 <header class="mast"><div class="brand">Swarm Atlas<small>OPERATIONS / SIX GOALS / ONE CLOCK</small></div><span id="pause" class="pause">PLAN UNKNOWN</span><div class="live"><span class="wide">Active <b id="k-win">?</b></span><span id="k-diag" class="wide" hidden></span><span id="connection" role="status">Connecting</span><a href="https://rs-sdk-demo.fly.dev/hiscores" target="_blank" rel="noreferrer">Hiscores ↗</a></div></header>
 <main class="bodygrid">
 <section class="panel" id="fleet-panel"><div class="bar"><h2>Fleet</h2><span class="end" id="fleet-count">—</span></div><div class="roster-tools"><input id="search" aria-label="Find account" placeholder="Find account…" autocomplete="off"><select id="filter" aria-label="Filter accounts"><option value="all">All live</option><option value="active">Active</option><option value="attention">Attention</option><option value="idle">Held / reserved</option><option value="allocation:next">Next job</option><option value="allocation:demand">Demand wait</option><option value="allocation:held">Held</option><option value="allocation:reserved">Reserved</option><option value="allocation:unknown">Unassigned</option><option value="allocation:observed">Observed</option><option value="allocation:repair">Repair</option><option value="practice">Practice</option></select></div><div class="fleet-columns"><span>Account</span><span>State</span><span title="Thieves: carried coins; others: XP/t">Work</span><span>Bank</span><span>Age</span></div><div id="roster" class="fleet-rows"></div><div class="pager"><button id="fleet-prev" aria-label="Previous accounts">←</button><span id="fleet-page"></span><button id="fleet-next" aria-label="Next accounts">→</button></div></section>
@@ -296,13 +296,30 @@ function viewerStatusText(v,m){
   if(m==='3d'&&v.state==='ready')return v.feed===true?'3D scene ready · live feed connected':v.feed===false?'3D scene ready · live feed disconnected':'3D scene ready · feed status unknown';
   return '2D collision map · click a dot';
 }
-// The line over the map while the 3D view is down. A practice account has no 3D view, so its map needs no line.
-function viewerDownText(v){return v.state!=='unavailable'||v.practice?'':'3D view is down. Showing the map'+(v.retry?', trying again soon.':'. Reload the page to try again.');}
+// The line over the map while there is no 3D view. A practice account has none by design, so its map needs no line.
+function viewerDownText(v){
+  if(v.state!=='unavailable'||v.practice)return '';
+  if(v.never)return 'This browser has no WebGL2, so it cannot draw the 3D view. The map shows the same world.';
+  return '3D view is down. Showing the map'+(v.retry?', trying again soon.':'. Reload the page to try again.');
+}
+// The hosted page counts the bytes of the world file while they come (its shim.js). That file is most of a first visit.
+function worldFile(){const p=globalThis.__atlasCachePrefetch?.progress;return p?.total>0?p:null;}
 function showViewerStatus(){
-  const text=viewerStatusText(VIEWER,mode),down=viewerDownText(VIEWER),line=down||(window.atlasOperator?.()===false?'Loading the world…':text),notice=$('#viewer-status');
+  const text=viewerStatusText(VIEWER,mode),down=viewerDownText(VIEWER),visitor=window.atlasOperator?.()===false,file=visitor&&!down?worldFile():null,part=file&&file.loaded<file.total;
+  const line=down||(visitor?'Loading the world'+(part?'':'…'):text),notice=$('#viewer-status');
   $('#map-h').textContent=text;$('#map-h').title=text;
   notice.hidden=!down&&!['checking','loading'].includes(VIEWER.state);notice.classList.toggle('down',!!down);
-  if(notice.textContent!==line)notice.textContent=line;   // a status region: the same text again is not news
+  // A status region: the same text again is not news, and a number that runs is for the eyes only.
+  if(notice._line!==line){notice._line=line;notice.textContent=line;}
+  notice.classList.toggle('counted',!!part);
+  if(part){
+    const mb=n=>(n/1e6).toFixed(1),say=', '+mb(file.loaded)+' of '+mb(file.total)+' MB';let number=notice.querySelector('span');
+    if(!number){number=document.createElement('span');number.setAttribute('aria-hidden','true');notice.append(number);}
+    if(number.textContent!==say)number.textContent=say;notice.style.setProperty('--loaded',(file.loaded/file.total*100).toFixed(1)+'%');
+  }
+  // The dim layer of the welcome card hides this line, so the card says the same words.
+  const card=$('.visitor-world'),told=notice.hidden?'':notice.textContent;
+  if(card&&card.textContent!==told){card.textContent=told;card.hidden=!told;}
   $('#mw').classList.toggle('loading3d',mode==='3d'&&VIEWER.state!=='ready');
   $('#b3').textContent=['checking','loading'].includes(VIEWER.state)?'3D…':'3D';
 }
@@ -319,18 +336,24 @@ function setMode(m,preserve=false){
 // them up and stays on the 2D map, so a fault that comes back after every load does not reload the view without end.
 const VIEWER_RETRY_MS=[5000,30000,120000],VIEWER_STABLE_MS=120000;let VIEWER_RETRIES=0,VIEWER_RETRY_TIMER,VIEWER_RETRY_DUE=false,VIEWER_READY_AT=0;
 function retryViewer(){VIEWER_RETRY_DUE=true;if(document.hidden)return;VIEWER_RETRY_DUE=false;if(VIEWER.state==='unavailable'&&mode==='2d')request3D();}
-function viewerUnavailable(reason){
+// `never` is a fault that no new try repairs.
+function viewerUnavailable(reason,never=false){
   if(VIEWER_READY_AT&&Date.now()-VIEWER_READY_AT>=VIEWER_STABLE_MS)VIEWER_RETRIES=0;VIEWER_READY_AT=0;
-  const practice=!!S?.bots?.find(b=>b.name===sel)?.practice,retry=VIEWER_RETRIES<VIEWER_RETRY_MS.length&&!practice;
-  clearTimeout(VIEWER_TIMER);clearTimeout(VIEWER_RETRY_TIMER);VIEWER_RETRY_DUE=false;VIEWER={...VIEWER,state:'unavailable',detail:(String(reason||'viewer did not become ready').slice(0,180))+(retry?' · trying again':''),retry,practice,feed:null};
+  const practice=!!S?.bots?.find(b=>b.name===sel)?.practice,retry=VIEWER_RETRIES<VIEWER_RETRY_MS.length&&!practice&&!never;
+  clearTimeout(VIEWER_TIMER);clearTimeout(VIEWER_RETRY_TIMER);VIEWER_RETRY_DUE=false;VIEWER={...VIEWER,state:'unavailable',detail:(String(reason||'viewer did not become ready').slice(0,180))+(retry?' · trying again':''),retry,practice,never,feed:null};
   $('#rsw').removeAttribute('src');rswFor=null;setMode('2d',true);
   if(retry)VIEWER_RETRY_TIMER=setTimeout(retryViewer,VIEWER_RETRY_MS[VIEWER_RETRIES++]);
 }
-// A hidden page draws no frames, so its time does not count against the scene.
-function armViewerTimer(request){clearTimeout(VIEWER_TIMER);VIEWER_TIMER=setTimeout(()=>{if(request!==VIEWER_REQUEST||VIEWER.state!=='loading')return;if(document.hidden)armViewerTimer(request);else viewerUnavailable('scene readiness timed out');},45000);}
+// A hidden page draws no frames, so its time does not count against the scene. Nor does the time in which the world file grows.
+function armViewerTimer(request){
+  clearTimeout(VIEWER_TIMER);const loaded=worldFile()?.loaded??0;
+  VIEWER_TIMER=setTimeout(()=>{if(request!==VIEWER_REQUEST||VIEWER.state!=='loading')return;if(document.hidden||(worldFile()?.loaded??0)>loaded)armViewerTimer(request);else viewerUnavailable('scene readiness timed out');},45000);
+}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)return;if(VIEWER.state==='loading')armViewerTimer(VIEWER_REQUEST);if(VIEWER_RETRY_DUE)retryViewer();});
+function draws3D(){try{const gl=document.createElement('canvas').getContext('webgl2');gl?.getExtension('WEBGL_lose_context')?.loseContext();return !!gl;}catch{return false;}}
 async function request3D(){
   if(S?.bots?.find(b=>b.name===sel)?.practice){viewerUnavailable('Practice observations use the 2D map. The 3D viewer shows the live world.');return;}
+  if(!draws3D()){viewerUnavailable('this browser has no WebGL2',true);return;}
   const request=++VIEWER_REQUEST;clearTimeout(VIEWER_TIMER);VIEWER={...VIEWER,state:'checking',detail:'',feed:null};showViewerStatus();
   try{
     const response=await fetch('/api/viewer-health',{signal:AbortSignal.timeout(3000)});
@@ -345,6 +368,7 @@ async function request3D(){
   }catch(e){if(request===VIEWER_REQUEST)viewerUnavailable(e.message||'viewer health check failed');}
 }
 $('#b3').onclick=request3D;$('#b2').onclick=()=>setMode('2d');
+setInterval(()=>{if(VIEWER.state==='loading'&&worldFile())showViewerStatus();},500);
 $('#rsw').onerror=()=>{if(mode==='3d')viewerUnavailable('viewer page failed to load');};
 $('#rsw').onload=()=>{if(mode==='3d'&&VIEWER.state==='loading'){VIEWER.detail='3D page loaded · waiting for scene rendering and private-name protection.';showViewerStatus();}};
 window.addEventListener('message',e=>{
@@ -489,6 +513,8 @@ window.addEventListener('resize',scheduleRender);window.onerror=m=>{$('#connecti
 const LIVE_ROSTER_MS=30000;let LIVE_ROSTER=null,followedLive=null,SNAPSHOT=null;
 function withLiveRoster(j,live,now){
   if(!j)return j;
+  // The state and the clock of a race run follow the same rosters.
+  j=globalThis.atlasRace?.follow?.(j,live,now)??j;
   if(!live||now-live.at>LIVE_ROSTER_MS)return withoutStalePresence(j,now);
   const seen=new Map(live.players.map(p=>[String(p[0]).toLowerCase(),p]));
   const bots=(j.bots||[]).map(b=>{
@@ -513,8 +539,9 @@ window.atlasLiveRoster=()=>!!LIVE_ROSTER&&Date.now()-LIVE_ROSTER.at<=LIVE_ROSTER
 function liveRosterIn(r){
   if(!Array.isArray(r?.players))return;
   if(r!==LIVE_ROSTER)LIVE_ROSTER={at:Date.now(),players:r.players};
-  // The live feed still updates presence when the published snapshot cannot refresh.
-  if(typeof document!=='undefined'&&document.hidden)return;
+  // The live feed still updates presence when the published snapshot cannot refresh. A hidden page draws nothing, but the
+  // race clock counts each roster.
+  if(typeof document!=='undefined'&&document.hidden){globalThis.atlasRace?.look?.(SNAPSHOT,LIVE_ROSTER);return;}
   if(SNAPSHOT){S=withLiveRoster(SNAPSHOT,LIVE_ROSTER,Date.now());render();}
   const key=name=>String(name).toLowerCase().replace(/[ \u00a0]/g,'_');
   const selected=key(sel),here=!!sel&&r.players.some(p=>key(p[0])===selected);
@@ -605,4 +632,4 @@ else{
   setInterval(()=>{if(!native||!document.hidden)connectionState();},2000);
 }
 
-</script><script src="map-shell.js?v=4b83989b6c"></script><script src="xp-tracker.js?v=fd362d662a"></script><script src="race.js?v=43f9969401"></script><script src="client-shell.js?v=21f5d0817c"></script><script src="operations.js?v=5f4229d75e"></script></body></html>
+</script><script src="map-shell.js?v=4b83989b6c"></script><script src="xp-tracker.js?v=fd362d662a"></script><script src="race.js?v=71a9b55f1c"></script><script src="client-shell.js?v=b706c7b253"></script><script src="operations.js?v=5f4229d75e"></script></body></html>
