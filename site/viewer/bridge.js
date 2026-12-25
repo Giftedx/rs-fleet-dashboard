@@ -21,7 +21,7 @@
   }, isHiddenName = (name) => {
     const lc = name.toLowerCase();
     return hiddenNames.has(lc) || hiddenHashes.size > 0 && hiddenHashes.has(fnv(lc));
-  }, undo = [], emit = (detail = !privacyReady ? "Loading the 3D world\u2026 applying the name filter." : !renderReady ? "Loading the 3D world\u2026 drawing the first frame." : "3D world ready.") => {
+  }, undo = [], emit = (detail = !privacyReady ? "Loading the 3D world\u2026 applying the name filter." : !renderReady ? "Loading the 3D world\u2026 drawing the first frame." : "3D world ready.", reason) => {
     if (host.parent === host)
       return;
     const state = failed ? "error" : privacyReady && renderReady ? "ready" : "loading";
@@ -31,16 +31,16 @@
       if (Date.now() - heldRosterAt < 30000)
         send();
     }
-    host.parent.postMessage({ viewerState: { state, privacyReady, renderReady, feedConnected, detail } }, host.location.origin);
+    host.parent.postMessage({ viewerState: { state, privacyReady, renderReady, feedConnected, detail, ...reason && { reason } } }, host.location.origin);
     if (state === "ready" && !announced) {
       announced = !0;
       if (!watch)
         unpatchDraws();
     }
-  }, fail = (detail) => {
+  }, fail = (detail, reason) => {
     failed = !0;
     privacyReady = !1;
-    emit(detail);
+    emit(detail, reason);
   }, url = new host.URL(host.location.href), hidden = url.searchParams.get("hideNamesFrom"), cacheRoot = new host.URL("caches/", host.location.href).pathname;
   let hiddenUrl;
   try {
@@ -53,12 +53,14 @@
     fail("Private name filter must use this dashboard.");
     return;
   }
-  const glType = host.WebGL2RenderingContext;
-  if (!glType) {
-    fail("WebGL2 is unavailable; use the 2D map.");
+  const glType = host.WebGL2RenderingContext, probe = glType && host.document.createElement("canvas").getContext("webgl2");
+  if (!probe) {
+    fail("WebGL2 is unavailable; use the 2D map.", "webgl2");
     return;
   }
+  probe.getExtension("WEBGL_lose_context")?.loseContext();
   emit("Loading the private name filter and a rendered geometry frame.");
+  host.addEventListener("atlasNoWorld", (event) => fail(String(event.detail?.text ?? "The 3D view has no world."), event.detail?.reason));
   const fetch = host.fetch.bind(host);
   host.fetch = async (input, init) => {
     let target;
@@ -719,6 +721,10 @@
     }, !0);
   }
   host.addEventListener("keydown", (event) => {
+    if (event.key === "F5") {
+      event.stopImmediatePropagation();
+      return;
+    }
     const plain = !event.ctrlKey && !event.altKey && !event.metaKey && !/^(?:INPUT|SELECT|TEXTAREA)$/.test(event.target?.tagName ?? ""), wallKey = plain && typeof event.key === "string" && (event.key === "\\" || multiAsked.length > 0 && /^(?:Arrow(?:Left|Right|Up|Down)|[hjklfHJKLF1-9? ]|Enter|Escape)$/.test(event.key));
     if (!(plain && (event.key === "[" || event.key === "]")) && !wallKey)
       return;
@@ -731,6 +737,14 @@
     else
       host.parent.postMessage({ atlasStep: event.key === "]" ? 1 : -1 }, host.location.origin);
   }, !0);
+  host.addEventListener("keydown", (event) => {
+    const frame = host.frameElement, { key, code, shiftKey, ctrlKey, altKey, metaKey, repeat } = event, typed = /^(?:INPUT|SELECT|TEXTAREA)$/.test(event.target?.tagName ?? "") && !ctrlKey && !metaKey;
+    if (!frame || event.defaultPrevented || typed || key === "Tab")
+      return;
+    const copy = new host.parent.KeyboardEvent("keydown", { key, code, shiftKey, ctrlKey, altKey, metaKey, repeat, bubbles: !0, cancelable: !0 });
+    if (!frame.dispatchEvent(copy))
+      event.preventDefault();
+  });
   host.addEventListener("error", (event) => {
     if (!/^ResizeObserver loop/.test(String(event?.message ?? "")))
       watchFrames();
